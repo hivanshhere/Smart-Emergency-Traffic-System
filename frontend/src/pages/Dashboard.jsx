@@ -17,7 +17,7 @@ export default function Dashboard() {
       setResult({
         check,
         apiOnline: health.status === 'fulfilled' && health.value?.status === 'ok',
-        trafficAvailable: traffic.status === 'fulfilled' && traffic.value?.status === 'awaiting_data',
+        awaitingData: traffic.status === 'fulfilled' && traffic.value?.status === 'awaiting_data',
       });
     });
     return () => controller.abort();
@@ -27,7 +27,7 @@ export default function Dashboard() {
   let observationStatus = 'Checking for observations';
   if (!loading) {
     apiStatus = result.apiOnline ? 'API online' : 'API unavailable';
-    observationStatus = result.trafficAvailable ? 'No observations yet' : 'Traffic endpoint unavailable';
+    observationStatus = result.awaitingData ? 'No observations yet' : 'Traffic endpoint unavailable';
   }
 
   return (
@@ -74,7 +74,7 @@ export default function Dashboard() {
                 <p className="font-semibold text-slate-800">{observationStatus}</p>
                 {!loading && (
                   <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-600">
-                    {result.trafficAvailable
+                    {result.awaitingData
                       ? 'AI runs save CSV files locally. Dashboard import is pending.'
                       : 'Check that the local backend is running, then refresh status.'}
                   </p>
