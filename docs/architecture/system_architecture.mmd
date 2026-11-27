@@ -1,0 +1,10 @@
+flowchart TD
+    V[Approved video file or future camera] --> A[Python AI engine: OpenCV and YOLOv8]
+    A --> T[Tracking, ROI metrics, emergency evidence]
+    T -->|JSONL observations| B[Node.js and Express backend]
+    B <-->|JSONL control and telemetry| C[Python simulation controller and corridor policy]
+    C <-->|TraCI| S[SUMO traffic and signals]
+    B <-->|Mongoose| D[(MongoDB Atlas)]
+    B -->|REST polling results| R[React and Vite dashboard]
+    R -->|Run and operator requests| B
+    S -.->|State input only in simulation mode| C

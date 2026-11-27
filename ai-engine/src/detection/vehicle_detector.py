@@ -1,0 +1,46 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+VEHICLE_CLASSES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
+
+
+@dataclass(frozen=True)
+class Detection:
+    label: str
+    confidence: float
+    xyxy: tuple[float, float, float, float]
+
+
+class VehicleDetector:
+    def __init__(self, weights: Path, confidence: float, image_size: int):
+        if weights.suffix.lower() != ".pt" or not weights.is_file():
+            raise ValueError(f"An existing local .pt weights file is required: {weights}")
+
+        os.environ["YOLO_AUTOINSTALL"] = "false"
+        from ultralytics import YOLO
+
+        self.model = YOLO(str(weights.resolve()), task="detect")
+        if any(self.model.names.get(class_id) != name for class_id, name in VEHICLE_CLASSES.items()):
+            raise ValueError("The model must provide the standard COCO vehicle class IDs.")
+        self.confidence = confidence
+        self.image_size = image_size
+
+    def detect(self, frame) -> list[Detection]:
+        result = self.model.predict(
+            source=frame,
+            conf=self.confidence,
+            imgsz=self.image_size,
+            classes=list(VEHICLE_CLASSES),
+            device="cpu",
+            save=False,
+            verbose=False,
+        )[0]
+        boxes = result.boxes
+        return [
+            Detection(VEHICLE_CLASSES[int(class_id)], confidence, tuple(coordinates))
+            for class_id, confidence, coordinates in zip(
+                boxes.cls.tolist(), boxes.conf.tolist(), boxes.xyxy.tolist(), strict=True
+            )
+        ]

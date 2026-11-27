@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  background: #f4f7f6;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+.surface {
+  @apply rounded-2xl border border-slate-200 bg-white;
+}
