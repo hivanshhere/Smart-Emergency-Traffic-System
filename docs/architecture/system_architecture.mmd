@@ -1,5 +1,5 @@
 flowchart TD
-    V[Approved video file or future camera] --> A[Python AI engine: OpenCV and YOLOv8]
+    V[Approved video file or future camera] --> A[Python AI engine: OpenCV and YOLO26n]
     A --> T[Tracking, ROI metrics, emergency evidence]
     T -->|JSONL observations| B[Node.js and Express backend]
     B <-->|JSONL control and telemetry| C[Python simulation controller and corridor policy]

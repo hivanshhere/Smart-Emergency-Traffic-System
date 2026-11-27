@@ -86,9 +86,9 @@ def process_video(
         output_dir = output_dir.expanduser().resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
         run_dir = Path(mkdtemp(prefix="run-", dir=output_dir))
-        writer = cv2.VideoWriter(
-            str(run_dir / "annotated.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height)
-        )
+        output_video = run_dir / "annotated.mp4"
+        codec = cv2.VideoWriter_fourcc(*"mp4v")
+        writer = cv2.VideoWriter(str(output_video), codec, fps, (width, height))
         try:
             if not writer.isOpened():
                 raise ValueError(f"Unable to create MP4 video in {run_dir}; check codec and write access.")
@@ -122,6 +122,9 @@ def process_video(
     finally:
         capture.release()
 
+    if not output_video.is_file() or output_video.stat().st_size == 0:
+        raise ValueError(f"Video writer produced no output: {output_video}")
+
     metadata = {
         "source": video_path.name,
         "weights": weights.name,
@@ -132,7 +135,9 @@ def process_video(
         "density_method": "visible_vehicle_count",
         "density_thresholds": asdict(thresholds),
     }
-    with (run_dir / "run.json").open("x", encoding="utf-8") as run_file:
+    temporary_metadata = run_dir / "run.json.partial"
+    with temporary_metadata.open("x", encoding="utf-8") as run_file:
         json.dump(metadata, run_file, indent=2, allow_nan=False)
         run_file.write("\n")
+    temporary_metadata.rename(run_dir / "run.json")
     return run_dir

@@ -79,6 +79,12 @@ class VideoProcessorTests(unittest.TestCase):
         capture.read.side_effect = [(True, frame), (True, frame), (False, None)]
         capture.get.return_value = 25.0
 
+        def mock_video_writer(path, _codec, _fps, _size):
+            Path(path).write_bytes(b"mock video content")
+            return writer
+
+        cv2.VideoWriter.side_effect = mock_video_writer
+
         with TemporaryDirectory() as directory:
             folder = Path(directory)
             video = folder / "input.mp4"

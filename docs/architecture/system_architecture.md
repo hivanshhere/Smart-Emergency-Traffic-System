@@ -1,6 +1,23 @@
-# System architecture: review draft
+# System architecture
 
-Date: 24 November 2026. Status: **proposed design; no module implemented**. Yeh document intended behavior explain karta hai. Thresholds, performance targets aur dependency versions abhi final nahi hain.
+Initial design drafted on 24 November 2026. Local prototype update on 27 November 2026. Neeche current data flow aur future architecture dono documented hain. Performance targets aur calibrated thresholds pilot measurements ke baad decide honge.
+
+## Current local prototype
+
+```mermaid
+flowchart LR
+    V[Local traffic video] --> P[Python CLI with OpenCV and YOLO26n]
+    W[Local YOLO26n weights] --> P
+    P --> O[Annotated MP4 and CSV reports]
+    R[React dashboard] -->|API requests via Vite proxy| B[Local Express API]
+    B -->|Health and empty traffic state| R
+```
+
+CLI har frame ka visible count aur count-based density proxy export karta hai. Tracking aur counting line future modules hain. Dashboard aur Express local status exchange karte hain. AI outputs abhi disk par save hote hain. Export import, Atlas, SUMO aur signal control future stages mein aayenge. [Module design](module_design.md).
+
+## Planned architecture
+
+Sections 1–12 document the intended system after the local prototype. Worker, tracking, calibration and control details in these sections are proposals for later evaluation.
 
 ## 1. System boundary and responsibilities
 
@@ -10,7 +27,7 @@ Hum pehle academic simulation prototype banayenge. Perception video ko observati
 | --- | --- | --- |
 | frontend | React/Vite JavaScript views, filters, alerts, run controls | UI traffic algorithm se independent rahegi |
 | backend | Express API, Python worker lifecycle, event validation, Mongoose persistence | Browser ko Python process aur database credentials se direct access nahi chahiye |
-| ai-engine | OpenCV video input, YOLOv8, tracking, ROI metrics, emergency evidence | AI experiments controller ko rewrite kiye bina compare ho sakenge |
+| ai-engine | OpenCV video input, YOLO26n baseline, tracking, ROI metrics, emergency evidence | AI experiments controller ko rewrite kiye bina compare ho sakenge |
 | simulation | Python policy, corridor scheduler, sole TraCI client, scenario runner, metrics | Ek simulation owner signal updates aur clock ko consistent rakhega |
 | docs | Decisions, research evidence, experiment protocol | Assumptions aur measured facts distinguish honge |
 
@@ -20,7 +37,7 @@ AI ka initial role perception hai. Signal policy pehle explainable rules par bas
 
 ```mermaid
 flowchart TD
-    V[Approved video file or future camera] --> A[Python AI engine: OpenCV and YOLOv8]
+    V[Approved video file or future camera] --> A[Python AI engine: OpenCV and YOLO26n]
     A --> T[Tracking, ROI metrics, emergency evidence]
     T -->|JSONL observations| B[Node.js and Express backend]
     B <-->|JSONL control and telemetry| C[Python simulation controller and corridor policy]
@@ -37,8 +54,8 @@ Standalone source: [system_architecture.mmd](system_architecture.mmd). Diagram l
 
 1. Pehla input user-approved short local traffic video hoga. Future camera/RTSP support separate milestone hai.
 2. Har source ko cameraId, approach mapping, frame rate, dimensions aur source-time metadata denge. File paths operator-controlled approved input area se resolve honge.
-3. OpenCV frames decode karega. AI worker source timestamp preserve karke resized frames YOLOv8 ko dega. Model loading once per worker; har frame par process/model reload nahi hoga.
-4. Detector class, confidence aur bounding box return karega. YOLOv8 chosen family hi rahegi; exact weight file aur configuration approval ke baad pin honge. YOLOv8 supports detection and tracking workflows: [official model documentation](https://docs.ultralytics.com/models/yolov8/).
+3. OpenCV frames decode karega. AI worker source timestamp preserve karke frames YOLO26n ko dega. Model worker start par ek baar load hoga.
+4. Detector class, confidence aur bounding box return karega. Initial baseline `yolo26n.pt` hai. Future variants measured accuracy aur latency ke basis par compare honge. [Model selection](../decisions/model_selection.md).
 5. Track association consecutive frames mein IDs maintain karega. Proposed first tracker ByteTrack hai, explicitly configured; library default par depend nahi karenge. Occlusion aur ID switches log honge. Tracking capability reference: [Ultralytics track documentation](https://docs.ultralytics.com/modes/track/).
 6. Har camera ke manually reviewed lane/approach polygons, stop line aur counting line honge. Box ka bottom-center point ROI membership ke liye starting heuristic hoga; occlusion/perspective errors evaluate karenge.
 7. Frame-level detections se timestamped summaries niklenge. Raw frames har event ke saath Node/database ko stream nahi honge. First dashboard counts aur alerts dikhayega; annotated preview later separate feature hai.
@@ -73,7 +90,7 @@ Proposed stages:
 
 1. General vehicle detection baseline validate karein.
 2. Emergency dataset availability, license, class definitions aur annotation quality audit karein. Ambulance/fire/police plus normal lookalikes and empty/negative scenes include honge.
-3. Approved later work mein YOLOv8 custom emergency labels train/evaluate karein. Multi-frame evidence se one-frame false alerts reduce karne ka experiment hoga.
+3. Approved later work mein suitable model par custom emergency labels train/evaluate karein. Multi-frame evidence se one-frame false alerts reduce karne ka experiment hoga.
 4. Per-track evidence state: unknown -> candidate -> confirmed -> cleared/expired. Confidence thresholds, minimum observed duration and expiry validation se tune honge; detection confidence calibrated probability assume nahi hogi.
 5. Prototype mein confirmed appearance ke saath explicit simulated active-response flag ya operator confirmation priority trigger karega. Manual/synthetic confirmation ko dashboard aur results mein label karenge; yeh AI detection success nahi hai.
 
@@ -162,7 +179,7 @@ Atlas cloud database hoga; Node/Mongoose sole database writer. [Atlas documentat
 
 Plan unique run/event identifiers and indexes for runId + time/approach queries. Persistence frequency and retention approve before collecting data. Raw video local approved storage mein rahega; database mein provenance/reference only. URI/secrets server environment mein; React bundle, logs or research files mein nahi.
 
-Express REST endpoints conceptually run creation/status, observations, events and results expose karenge. Initial React refresh REST polling se hoga; SSE/WebSocket later needed ho toh discuss karenge. No sockets, routes or database schema files implemented today.
+Planned Express REST endpoints run creation/status, observations, events and results expose karenge. Current REST routes health aur empty traffic state serve karte hain. Data ingestion ke baad React polling par evaluate karenge. Database schemas aur SSE/WebSocket future options hain.
 
 ## 11. Dashboard behavior and failures
 
@@ -190,4 +207,4 @@ Future tests after each major feature:
 - Signals: allowed phase sequences, conflicting requests, passage/timeout, stale input, downstream blockage and recovery.
 - Evaluation: identical demand/route/seed across baseline policies, multiple seeds, all failures/non-arrivals included, no mixing video and oracle simulation performance.
 
-Before implementation approve: local JSONL worker design; CPU-first benchmark; first video source; emergency class/active-response definition; first SUMO network and route; density calibration approach; phase timing assumptions; exact dependency versions and install actions. Accuracy targets and timing thresholds follow pilot evidence and supervisor review, not invented Day 1 results.
+Next validation gate mein approved setup, first video source aur CPU benchmark results chahiye. Future modules ke liye JSONL worker design, emergency class definitions, SUMO network/route, density calibration aur phase timings review honge. Accuracy targets aur timing thresholds pilot evidence aur supervisor review se decide honge.
