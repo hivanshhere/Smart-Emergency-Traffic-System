@@ -76,7 +76,8 @@ class VideoProcessorTests(unittest.TestCase):
         capture = cv2.VideoCapture.return_value
         writer = cv2.VideoWriter.return_value
         frame = Mock(size=400, shape=(10, 40, 3))
-        capture.read.side_effect = [(True, frame), (True, frame), (False, None)]
+        cv2.getTextSize.return_value = ((12, 8), 3)
+        capture.read.side_effect = [(True, frame), (True, frame), (True, frame), (False, None)]
         capture.get.return_value = 25.0
 
         def mock_video_writer(path, _codec, _fps, _size):
@@ -94,18 +95,30 @@ class VideoProcessorTests(unittest.TestCase):
             with patch.dict(sys.modules, {"cv2": cv2}), patch(
                 "src.detection.video_processor.VehicleDetector"
             ) as detector:
-                detector.return_value.detect.side_effect = [[Detection("car", 0.8, (1, 2, 3, 4))], []]
-                run = process_video(video, weights, 0.25, 640, folder / "outputs", DensityThresholds())
+                detector.return_value.detect.side_effect = [[], [Detection("car", 0.8, (1, 2, 3, 4))]]
+                run = process_video(video, weights, 0.25, 640, folder / "outputs", DensityThresholds(), 2)
 
             with (run / "frames.csv").open(newline="", encoding="utf-8") as stream:
                 rows = list(csv.DictReader(stream))
-            self.assertEqual([row["visible_count"] for row in rows], ["1", "0"])
-            self.assertEqual([row["timestamp_sec"] for row in rows], ["0.000000", "0.040000"])
+            self.assertEqual([row["visible_count"] for row in rows], ["0", "1"])
+            self.assertEqual([row["timestamp_sec"] for row in rows], ["0.000000", "0.080000"])
             self.assertEqual([row["density"] for row in rows], ["low", "low"])
             with (run / "detections.csv").open(newline="", encoding="utf-8") as stream:
                 detections = list(csv.DictReader(stream))
-            self.assertEqual([(row["frame_index"], row["class"]) for row in detections], [("0", "car")])
-            self.assertEqual(json.loads((run / "run.json").read_text(encoding="utf-8"))["frames_processed"], 2)
+            self.assertEqual([(row["frame_index"], row["class"]) for row in detections], [("2", "car")])
+            report = json.loads((run / "run.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["frames_processed"], 2)
+            self.assertEqual(report["frames_read"], 3)
+            self.assertEqual(report["output_fps"], 12.5)
+            self.assertEqual(report["observation"]["frame_index"], 2)
+            self.assertEqual(report["observation"]["counts"]["car"], 1)
+            self.assertEqual(report["metrics"]["detections"]["class_counts"]["car"], 1)
+            self.assertEqual(report["metrics"]["detections"]["confidence"]["bins"]["0.75–1.00"], 1)
+            self.assertEqual(report["metrics"]["visible_count_histogram"], {"0": 1, "1": 1})
+            self.assertEqual(report["metrics"]["density_frame_counts"]["low"], 2)
+            self.assertGreater(report["metrics"]["performance"]["processing_fps"], 0)
+            cv2.rectangle.assert_called_once()
+            cv2.imwrite.assert_called_once_with(str(run / "preview.jpg"), frame.copy.return_value)
             self.assertEqual(writer.write.call_count, 2)
             writer.release.assert_called_once_with()
             capture.release.assert_called_once_with()

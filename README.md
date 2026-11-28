@@ -2,7 +2,7 @@
 
 A final-year B.Tech Computer Science and Engineering project that uses computer vision to monitor traffic and will evaluate emergency vehicle signal priority and coordinated green corridors in simulation.
 
-**Prototype status.** The local video-processing CLI, Express API, and React dashboard are implemented. Real-video inference and application runtime checks are pending dependency setup.
+**Prototype status.** The local CLI and Express API process recorded traffic video with YOLO26n. The React dashboard uploads a clip, polls the job, and shows the peak frame and its visible counts.
 
 ## Problem statement
 
@@ -20,9 +20,9 @@ Congestion and traffic signal timing can delay emergency vehicles. Coordinating 
 
 ## Current prototype
 
-OpenCV reads local video, and YOLO26n detects cars, motorcycles, buses, and trucks. The Python CLI saves an annotated video and CSV reports for each run. The React dashboard displays the Express API status and an empty traffic state while import of local AI exports is pending. Future milestones include tracking, worker communication, MongoDB Atlas persistence, and SUMO/TraCI evaluation.
+OpenCV reads local video sequentially. The COCO model uses class IDs 2 (car), 3 (motorcycle), 5 (bus), and 7 (truck). The CLI and dashboard use the same inference pipeline. Each successful run exports an annotated MP4, an annotated JPEG, and CSV reports. [Ultralytics COCO classes](https://docs.ultralytics.com/datasets/detect/coco/)
 
-Standard COCO weights lack dedicated classes for ambulances, fire engines, and police vehicles. Emergency vehicle recognition will require a suitable labelled dataset and fine-tuning. [Ultralytics COCO classes](https://docs.ultralytics.com/datasets/detect/coco/)
+Standard COCO weights lack dedicated classes for ambulances, fire engines, and police vehicles. Emergency vehicle recognition will require a suitable labelled dataset and fine-tuning.
 
 The evaluation plan distinguishes three modes. Recorded video measures detection quality, closed-loop SUMO simulation measures the effect of control policies, and video-event replay demonstrates integration.
 
@@ -30,14 +30,14 @@ The evaluation plan distinguishes three modes. Recorded video measures detection
 
 | Layer | Preferred technology | Intended role |
 | --- | --- | --- |
-| Frontend | React.js, Vite, JavaScript, Tailwind CSS, Recharts | Dashboard shell now, charts after observation import |
-| Backend | Node.js, Express.js | Local REST API now, worker lifecycle and validation later |
+| Frontend | React.js, Vite, JavaScript, Tailwind CSS | Local upload, job status, counts and annotated preview |
+| Backend | Node.js, Express.js | Local REST API, upload validation and Python job lifecycle |
 | Database | MongoDB Atlas, Mongoose | Future run history, traffic summaries, emergency events and decisions |
 | AI | Python, Ultralytics YOLO26n, OpenCV, PyTorch | Offline video decoding, detection and frame metrics |
 | Simulation | SUMO, TraCI | Road network, traffic movement, signal control and evaluation |
 | Development | Git, GitHub, VS Code | Future version control, collaboration, editing |
 
-Dependency manifests specify version ranges. Record the resolved versions during the first approved setup.
+Dependency manifests specify version ranges. The local CPU validation used Python 3.14.3, Ultralytics 8.4.220, OpenCV 4.14.0, and PyTorch 2.15.0+cpu.
 
 ## Project structure
 
@@ -91,25 +91,35 @@ python -m venv .venv
 Place an approved local traffic clip at `ai-engine/samples/traffic.mp4` and the trusted official `yolo26n.pt` file in `ai-engine/models/`, or pass your own paths using the CLI flags. The CLI checks that the weights file exists before loading the model. [Official YOLO26 weights release](https://github.com/ultralytics/assets/releases/tag/v8.4.0)
 
 ```powershell
-.\.venv\Scripts\python.exe .\ai-engine\main.py --input '.\ai-engine\samples\traffic.mp4' --weights '.\ai-engine\models\yolo26n.pt' --confidence 0.25 --imgsz 640 --output-dir '.\ai-engine\outputs' --low-max 5 --medium-max 15
+.\.venv\Scripts\python.exe .\ai-engine\main.py --check
+.\.venv\Scripts\python.exe .\ai-engine\main.py --input '.\ai-engine\samples\traffic.mp4' --weights '.\ai-engine\models\yolo26n.pt' --confidence 0.25 --imgsz 640 --output-dir '.\ai-engine\outputs' --frame-interval 1 --low-max 5 --medium-max 15
 ```
 
 Each run creates a new `run-*` directory with these outputs.
 
 - `annotated.mp4` shows bounding boxes, class labels, confidence scores, the visible vehicle count, and the density label.
+- `preview.jpg` shows the first processed frame with the highest visible count.
 - `frames.csv` records total and per-class counts for every processed frame.
 - `detections.csv` records each detection's class, confidence, and bounding box coordinates.
-- `run.json` records the settings and frame count after a successful run.
+- `run.json` records the settings, frame counts and observation for the preview.
+
+Set `--frame-interval N` to run inference on every Nth source frame, starting at frame index 0. The export contains those frames and uses the source FPS divided by N. The dashboard processes every frame with the default confidence, image size and density thresholds. The annotated MP4 uses OpenCV's `mp4v` codec without source audio. The dashboard displays the JPEG and offers the MP4 as a download.
 
 The visible vehicle count measures detections in a single frame. A vehicle can contribute to the count in consecutive frames. Counting unique vehicles that cross a line will require tracking IDs and line-crossing logic. The default density proxy is **low** for 0–5 visible vehicles, **medium** for 6–15, and **high** for 16 or more. These thresholds are configurable and await calibration against traffic data.
 
 ### Backend and dashboard
 
+Install the Node dependencies if they are missing and setup has been approved.
+
+```powershell
+npm.cmd --prefix .\backend ci
+npm.cmd --prefix .\frontend ci
+```
+
 Open two PowerShell terminals at the project root. Start the backend in the first terminal.
 
 ```powershell
 Set-Location .\backend
-npm.cmd install
 npm.cmd run dev
 ```
 
@@ -117,17 +127,31 @@ Start the frontend in the second terminal.
 
 ```powershell
 Set-Location .\frontend
-npm.cmd install
 npm.cmd run dev
 ```
 
 Once both servers are running, open the [dashboard](http://127.0.0.1:5173). The API listens on port `3001` by default. [Check API health](http://127.0.0.1:3001/api/health)
 
-`GET /api/health` reports API availability. `GET /api/traffic/latest` returns `awaiting_data` until observation import is implemented. An `.env` file is optional with the default configuration. To change the API port, set `PORT` in the backend's `.env` and update `TRAFFIC_API_TARGET` in the frontend's `.env`. Both directories include an `.env.example`.
+Choose a recorded video and select **Start AI processing**. The API accepts MP4, MOV, AVI, MKV and WebM files up to 100 MiB, subject to the installed OpenCV decoder. Once processing finishes, the dashboard shows the source name, peak frame, per-class counts and density for that frame, with links to the exported files.
+
+The backend uses the root `.venv` when present. For a different Python executable, set `AI_PYTHON` in `backend/.env`. To change the API port, set `PORT` in the backend's `.env` and update `TRAFFIC_API_TARGET` in the frontend's `.env`. Both directories include an `.env.example`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/health` | Express availability |
+| `GET /api/traffic/ai/health` | YOLO26n readiness and upload size limit |
+| `POST /api/traffic/jobs` | Start a job with raw video bytes. Send `Content-Length`, a matching video `Content-Type` or `application/octet-stream`, and the URL-encoded basename in `X-Video-Name`. |
+| `GET /api/traffic/jobs/:id` | Processing, completed or failed |
+| `GET /api/traffic/jobs/:id/results` | Preview-frame metrics and output links |
+| `GET /api/traffic/jobs/:id/artifacts/:name` | One of `preview`, `video`, `frames` or `detections` |
+| `GET /api/traffic/latest` | Most recent successful result since the API started, or `awaiting_data` |
+| `GET /api/traffic/validation` | Most recent local ground-truth comparison report, or `awaiting_data` |
+
+The loopback API runs one job at a time with a 30-minute worker timeout. It removes the temporary input when the job ends. Exports remain under `ai-engine/outputs/jobs/` and job URLs are valid until the backend restarts.
 
 ### Tests
 
-Run these commands from the project root. The Python tests use the standard library and mocked detection and video adapters. The backend tests require Express, and the frontend build requires the frontend dependencies.
+Run these commands from the project root. The Python tests cover validation, counting, density, frame sampling and output generation with mocked adapters. The Express tests cover uploads, job status, results, and artifact routing with a test worker.
 
 ```powershell
 Push-Location .\ai-engine
@@ -137,8 +161,12 @@ npm.cmd --prefix .\backend test
 npm.cmd --prefix .\frontend run build
 ```
 
+For a real-data check, the first three seconds of Roboflow Supervision's `vehicles.mp4` sample were saved locally as `ai-engine/samples/traffic-test-3s.mp4`. The CPU run processed all 75 frames and exported the annotated video at the source's 25 FPS. The peak preview showed 6 visible detections (5 cars and 1 truck), which maps to Medium at the default thresholds. [Roboflow sample source](https://supervision.roboflow.com/latest/assets/)
+
 ## Documentation
 
+- Local review workflow, pilot results and annotation format. [Vehicle detection validation](docs/testing/vehicle_detection_validation.md) · [Ground-truth CSV template](docs/testing/ground_truth_template.csv)
+- CPU benchmark and camera-specific density analysis. [Performance results](docs/testing/performance_results.md) · [Density calibration](docs/testing/density_calibration.md)
 - Installed tools, missing packages, and inspection limitations. [System inspection](docs/system_inspection.md)
 - Current prototype and proposed system design. [System architecture](docs/architecture/system_architecture.md)
 - Standalone Mermaid source for the proposed architecture. [Architecture diagram](docs/architecture/system_architecture.mmd)
@@ -157,7 +185,7 @@ Each stage advances after its results have been reviewed.
 | --- | --- | --- |
 | 0: Foundation | Inspection, architecture, research framework | Initial documents in place |
 | 1: Local monitoring prototype | YOLO26n CLI, frame counts, density proxy, API and dashboard foundation | Basic tests and an approved local video run |
-| 2: General vehicle baseline | Manual frame validation, dashboard import, then tracking and line crossings | Manual-label comparison, latency and failure notes |
+| 2: General vehicle baseline | Manual frame validation, then tracking and line crossings | Manual-label comparison, latency and failure notes |
 | 3: Emergency recognition | Dataset audit, custom classes, temporal confirmation | Held-out precision/recall, false alerts and missed events |
 | 4: Single intersection | SUMO fixed-time baseline, then priority state machine | Repeatable runs, clearance and timeout checks |
 | 5: Coordination | Small corridor, conflicting requests, downstream queues | Paired comparisons and normal-traffic delay analysis |
@@ -166,4 +194,4 @@ Each stage advances after its results have been reviewed.
 
 ## Current boundaries
 
-The current implementation covers offline video processing and a local dashboard and API. Dependency installation and asset acquisition are pending approval. Atlas connectivity, custom training, emergency vehicle detection, SUMO integration, and signal control are planned milestones.
+The current implementation covers offline video processing and a loopback dashboard and API. Atlas connectivity, custom training, emergency vehicle detection, SUMO integration, and signal control are planned milestones.
