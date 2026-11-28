@@ -1,7 +1,214 @@
-export function latestTrafficSnapshot() {
+import { randomUUID } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { mkdir, mkdtemp, open, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { createVideoWorker } from './videoWorker.js';
+
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const jobsDir = fileURLToPath(new URL('../../../ai-engine/outputs/jobs/', import.meta.url));
+const reportsDir = fileURLToPath(new URL('../../../ai-engine/outputs/validation/reports/', import.meta.url));
+const mediaTypes = {
+  '.mp4': ['video/mp4'],
+  '.mov': ['video/quicktime'],
+  '.avi': ['video/x-msvideo', 'video/avi', 'video/msvideo'],
+  '.mkv': ['video/x-matroska', 'video/matroska'],
+  '.webm': ['video/webm'],
+};
+const artifacts = {
+  preview: ['preview.jpg', 'image/jpeg'],
+  video: ['annotated.mp4', 'video/mp4'],
+  frames: ['frames.csv', 'text/csv'],
+  detections: ['detections.csv', 'text/csv'],
+};
+
+export class TrafficError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function validateUpload(request) {
+  const lengthHeader = request.get('Content-Length');
+  if (!lengthHeader) throw new TrafficError(411, 'Send the recorded video with a Content-Length header.');
+  const bytes = Number(lengthHeader);
+  if (!Number.isSafeInteger(bytes) || bytes > MAX_UPLOAD_BYTES) {
+    throw new TrafficError(413, 'Video exceeds the 100 MiB upload limit.');
+  }
+  if (bytes < 12) throw new TrafficError(400, 'Select a nonempty recorded video.');
+
+  let source;
+  try {
+    source = decodeURIComponent(request.get('X-Video-Name') ?? '');
+  } catch {
+    throw new TrafficError(400, 'Invalid video file name.');
+  }
+  if (!source || source.length > 255 || /[\\/\u0000-\u001f\u007f]/u.test(source)) {
+    throw new TrafficError(400, 'Provide a video file name without a directory.');
+  }
+  const extension = extname(source).toLowerCase();
+  const contentType = request.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
+  if (!Object.hasOwn(mediaTypes, extension) ||
+      (contentType !== 'application/octet-stream' && !mediaTypes[extension].includes(contentType))) {
+    throw new TrafficError(415, 'Select an MP4, MOV, AVI, MKV or WebM video.');
+  }
+  return { source, extension, bytes };
+}
+
+async function hasVideoHeader(path, extension) {
+  const file = await open(path, 'r');
+  const header = Buffer.alloc(12);
+  try {
+    const { bytesRead } = await file.read(header, 0, header.length, 0);
+    if (bytesRead !== header.length) return false;
+  } finally {
+    await file.close();
+  }
+  if (extension === '.avi') {
+    return header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'AVI ';
+  }
+  if (extension === '.mkv' || extension === '.webm') return header.readUInt32BE() === 0x1a45dfa3;
+  return ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'].includes(header.toString('ascii', 4, 8));
+}
+
+export function createTrafficService({ worker = createVideoWorker(), outputDir = jobsDir, validationDir = reportsDir } = {}) {
+  const jobs = new Map();
+  let busy = false;
+  let latest = { status: 'awaiting_data', source: null, observation: null };
+  let readiness;
+  let readyUntil = 0;
+  let checkInFlight;
+
+  async function availability() {
+    if (Date.now() < readyUntil) return readiness;
+    checkInFlight ??= worker.check().then(() => {
+      readiness = { status: 'ready', model: 'YOLO26n', maxUploadBytes: MAX_UPLOAD_BYTES };
+      readyUntil = Date.now() + 30_000;
+      return readiness;
+    }).catch((error) => ({
+      status: 'unavailable',
+      model: 'YOLO26n',
+      maxUploadBytes: MAX_UPLOAD_BYTES,
+      error: error.message,
+    })).finally(() => { checkInFlight = undefined; });
+    return checkInFlight;
+  }
+
+  async function processJob(job, input, directory) {
+    let result;
+    let failure;
+    try {
+      job.runDir = await worker.process(input, directory);
+    } catch (error) {
+      failure = error.message;
+    }
+    if (!failure) {
+      try {
+        const { observation, frames_processed, frames_read, density_thresholds, metrics } =
+          JSON.parse(await readFile(join(job.runDir, 'run.json'), 'utf8'));
+        if (!observation || !Number.isInteger(frames_processed) || frames_processed <= 0) {
+          throw new Error('Missing frame observations');
+        }
+        const links = Object.fromEntries(Object.keys(artifacts).map((name) => [
+          name, `/api/traffic/jobs/${job.id}/artifacts/${name}`,
+        ]));
+        result = {
+          status: 'ready',
+          jobId: job.id,
+          source: job.source,
+          model: 'YOLO26n',
+          observation,
+          framesProcessed: frames_processed,
+          framesRead: frames_read,
+          densityThresholds: density_thresholds,
+          ...(metrics && { metrics }),
+          artifacts: links,
+        };
+      } catch {
+        failure = 'The AI worker did not produce a readable result.';
+      }
+    }
+    await unlink(input).catch(() => {});
+    busy = false;
+    if (failure) {
+      job.status = 'failed';
+      job.error = failure;
+    } else {
+      job.status = 'completed';
+      job.result = result;
+      latest = result;
+    }
+  }
+
+  async function submit(request) {
+    const { source, extension, bytes } = validateUpload(request);
+    if (busy) throw new TrafficError(409, 'A video is already processing. Wait for it to finish and try again.');
+    busy = true;
+    let directory;
+    let input;
+    try {
+      const ai = await availability();
+      if (ai.status !== 'ready') throw new TrafficError(503, ai.error);
+      await mkdir(outputDir, { recursive: true });
+      directory = await mkdtemp(join(outputDir, 'job-'));
+      input = join(directory, `input${extension}`);
+      // HTTP framing bounds the stream by the validated Content-Length.
+      const upload = createWriteStream(input, { flags: 'wx' });
+      await pipeline(request, upload);
+      if (upload.bytesWritten !== bytes) throw new TrafficError(400, 'The video upload was incomplete.');
+      if (!(await hasVideoHeader(input, extension))) {
+        throw new TrafficError(415, 'The uploaded file does not match a supported video container.');
+      }
+      const job = { id: randomUUID(), status: 'processing', source };
+      jobs.set(job.id, job);
+      void processJob(job, input, directory);
+      return { id: job.id, status: job.status, source };
+    } catch (error) {
+      if (input) await unlink(input).catch(() => {});
+      if (directory) await rmdir(directory).catch(() => {});
+      busy = false;
+      throw error;
+    }
+  }
+
+  function findJob(id) {
+    const job = jobs.get(id);
+    if (!job) throw new TrafficError(404, 'Video job not found.');
+    return job;
+  }
+
+  function completedJob(id) {
+    const job = findJob(id);
+    if (job.status !== 'completed') throw new TrafficError(409, job.error ?? 'The video is still processing.');
+    return job;
+  }
+
   return {
-    status: 'awaiting_data',
-    source: null,
-    observation: null,
+    availability,
+    submit,
+    latest: () => latest,
+    async validation() {
+      const entries = await readdir(validationDir, { withFileTypes: true }).catch((error) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      const latestReport = entries.filter((entry) => entry.isFile() && /^report-[\w-]+\.json$/u.test(entry.name))
+        .map((entry) => entry.name).sort().at(-1);
+      if (!latestReport) return { status: 'awaiting_data' };
+      return JSON.parse(await readFile(join(validationDir, latestReport), 'utf8'));
+    },
+    status(id) {
+      const { status, source, error } = findJob(id);
+      return { id, status, source, error };
+    },
+    result: (id) => completedJob(id).result,
+    artifact(id, name) {
+      if (!Object.hasOwn(artifacts, name)) throw new TrafficError(404, 'Output not found.');
+      const { runDir } = completedJob(id);
+      const [filename, contentType] = artifacts[name];
+      return { path: join(runDir, filename), filename, contentType };
+    },
   };
 }

@@ -1,13 +1,22 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdir, mkdtemp, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../src/app.js';
+import { createTrafficService, MAX_UPLOAD_BYTES } from '../src/services/traffic.js';
 
-test('local REST API', async (context) => {
-  const server = createApp().listen(0, '127.0.0.1');
+async function startServer(context, app) {
+  const server = app.listen(0, '127.0.0.1');
   context.after(() => new Promise((resolve) => server.close(resolve)));
   await once(server, 'listening');
-  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('local REST API', async (context) => {
+  const baseUrl = await startServer(context, createApp());
 
   await context.test('health endpoint reports the API is available', async () => {
     const response = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(5000) });
@@ -20,4 +29,81 @@ test('local REST API', async (context) => {
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { status: 'awaiting_data', source: null, observation: null });
   });
+});
+
+test('video jobs validate uploads and expose the observation and fixed artifacts', async (context) => {
+  const outputDir = await mkdtemp(join(tmpdir(), 'traffic-api-test-'));
+  const gate = Promise.withResolvers();
+  const observation = {
+    frame_index: 0, timestamp_sec: 0, visible_count: 1,
+    counts: { car: 1, motorcycle: 0, bus: 0, truck: 0 }, density: 'low',
+  };
+  const worker = {
+    async check() {},
+    async process(_input, directory) {
+      await gate.promise;
+      const runDir = join(directory, 'run-test');
+      await mkdir(runDir);
+      await writeFile(join(runDir, 'preview.jpg'), 'test preview');
+      await writeFile(join(runDir, 'run.json'), JSON.stringify({
+        observation, frames_processed: 1, frames_read: 1, density_thresholds: { low_max: 5, medium_max: 15 },
+      }));
+      return runDir;
+    },
+  };
+  context.after(async () => {
+    gate.resolve();
+    for (const job of await readdir(outputDir)) {
+      const directory = join(outputDir, job);
+      const runDir = join(directory, 'run-test');
+      for (const file of await readdir(runDir).catch(() => [])) await unlink(join(runDir, file));
+      await rmdir(runDir).catch(() => {});
+      await rmdir(directory).catch(() => {});
+    }
+    await rmdir(outputDir).catch(() => {});
+  });
+
+  const baseUrl = await startServer(context, createApp(createTrafficService({ worker, outputDir })));
+  const trafficUrl = `${baseUrl}/api/traffic`;
+  const validHeader = Buffer.from('00000014667479706d703432', 'hex');
+  const upload = (name, body = validHeader, type = 'video/mp4') => fetch(`${trafficUrl}/jobs`, {
+    method: 'POST',
+    headers: { 'Content-Type': type, 'X-Video-Name': encodeURIComponent(name) },
+    body,
+    signal: AbortSignal.timeout(5000),
+  });
+
+  const health = await fetch(`${trafficUrl}/ai/health`);
+  assert.deepEqual(await health.json(), { status: 'ready', model: 'YOLO26n', maxUploadBytes: MAX_UPLOAD_BYTES });
+  assert.equal((await upload('../secret.mp4')).status, 400);
+  assert.equal((await upload('traffic.txt')).status, 415);
+  assert.equal((await upload('traffic.mp4', validHeader, 'text/plain')).status, 415);
+  assert.equal((await upload('traffic.mp4', Buffer.alloc(12))).status, 415);
+
+  const response = await upload('Recorded traffic.mp4');
+  assert.equal(response.status, 202);
+  const job = await response.json();
+  assert.equal(job.status, 'processing');
+  assert.equal(job.source, 'Recorded traffic.mp4');
+  const jobUrl = `${baseUrl}${response.headers.get('Location')}`;
+  assert.equal((await upload('another.mp4')).status, 409);
+  assert.equal((await fetch(`${jobUrl}/results`)).status, 409);
+  assert.equal((await fetch(`${trafficUrl}/jobs/unknown`)).status, 404);
+  gate.resolve();
+
+  let status;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    status = await fetch(jobUrl).then((reply) => reply.json());
+    if (status.status !== 'processing') break;
+    await delay(20);
+  }
+  assert.equal(status.status, 'completed');
+  const result = await fetch(`${jobUrl}/results`).then((reply) => reply.json());
+  assert.deepEqual(result.observation, observation);
+  assert.equal(result.source, job.source);
+  assert.deepEqual(await fetch(`${trafficUrl}/latest`).then((reply) => reply.json()), result);
+  const preview = await fetch(`${baseUrl}${result.artifacts.preview}`);
+  assert.equal(preview.headers.get('Content-Type'), 'image/jpeg');
+  assert.equal(await preview.text(), 'test preview');
+  assert.equal((await fetch(`${jobUrl}/artifacts/run.json`)).status, 404);
 });

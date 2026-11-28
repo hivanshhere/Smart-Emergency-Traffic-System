@@ -16,10 +16,11 @@ CLI local input aur model file verify karta hai. OpenCV input stream unreadable 
 
 | File | Format |
 | --- | --- |
-| `annotated.mp4` | Output at reported source FPS with boxes, confidence labels and frame summary. Video uses OpenCV's `mp4v` writer. Source audio is omitted. |
+| `annotated.mp4` | Output with boxes, confidence labels and frame summary. Video uses OpenCV's `mp4v` writer at source FPS divided by the frame interval. Source audio is omitted. |
+| `preview.jpg` | First processed frame with the highest visible count. This is the frame described by the dashboard metrics. |
 | `frames.csv` | `frame_index,timestamp_sec,visible_count,car,motorcycle,bus,truck,density`. One row per processed frame, including zero detections. |
 | `detections.csv` | `frame_index,timestamp_sec,class,confidence,x1,y1,x2,y2`. One row per detected vehicle box. Coordinates refer to input-frame pixels. |
-| `run.json` | Input and weights filenames, reported FPS, frame count, inference settings and density cutoffs. Written after processing and closing outputs. |
+| `run.json` | Input and weights filenames, FPS, frames read and processed, inference settings, density cutoffs and the preview frame's metrics. Written after processing and closing outputs. |
 
 `frame_index` zero se start hota hai. `timestamp_sec` frame index divided by reported FPS hai, so variable-frame-rate clips mein yeh approximate hai. First frame ke baad OpenCV unsuccessful read ko end of stream maanta hai. A failed run can leave partial files. Use a readable `run.json` to identify outputs from a completed processing loop.
 
@@ -31,16 +32,21 @@ Visible count is the number of returned boxes in one frame for the supported cla
 
 ## Backend and frontend
 
-`backend/src/app.js` creates the Express app. `backend/src/server.js` reads the port and starts a loopback listener. The traffic router delegates to its controller and snapshot service. Mongoose models and the Atlas connection are planned for a later stage.
+`backend/src/app.js` creates the Express app. `backend/src/server.js` starts a loopback listener. The traffic service streams the upload into a server-named job folder after checking the extension, MIME type and declared size. It checks the container header before invoking the Python worker with a fixed CLI entry point. Only one job may upload or process at a time. Job state is stored in memory.
 
 | Request | Response |
 | --- | --- |
 | `GET /api/health` | `200` with `{ "status": "ok" }` |
-| `GET /api/traffic/latest` | `200` with `{ "status": "awaiting_data", "source": null, "observation": null }` |
+| `GET /api/traffic/ai/health` | `200` after loading YOLO26n for readiness, or `503` with setup guidance |
+| `POST /api/traffic/jobs` | `202` with a job ID and status URL after a valid upload |
+| `GET /api/traffic/jobs/:id` | `200` with the job status and a message if processing failed |
+| `GET /api/traffic/jobs/:id/results` | Preview-frame metrics, source name, processed frame count and artifact URLs on completion |
+| `GET /api/traffic/jobs/:id/artifacts/:name` | A completed job's JPEG, MP4, frame CSV or detection CSV |
+| `GET /api/traffic/latest` | Latest completed result or `{ "status": "awaiting_data", "source": null, "observation": null }` |
 | Unknown route | `404` with `{ "error": "Route not found" }` |
 
-The React dashboard requests both endpoints through the Vite proxy. It shows API health and an explicit empty or unavailable observation state. Local AI exports are available for offline review. Dashboard import and Recharts plots will follow once there is a real observation source.
+The React dashboard uses the Vite proxy for readiness, uploads, polling and results. Python generates the metrics and image from the same processed frame. The API publishes those metrics and allowlisted artifact links without including filesystem paths.
 
 ## Validation boundaries
 
-Python unit tests exercise path validation, error handling, CSV formatting, count and density rules, and the export loop with mocks. An approved video and trusted YOLO26n weights are required to check actual inference and encode/decode behavior. Backend tests exercise both API routes once Express is available. See the root README for commands.
+Python unit tests exercise path validation, error handling, CSV formatting, count and density rules, frame sampling and the export loop with mocks. Express tests exercise the job routes and upload checks with a test worker. The recorded sample run and setup commands are documented in the root README.
