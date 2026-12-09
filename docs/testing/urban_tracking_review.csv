@@ -1,0 +1,28 @@
+manual_vehicle_id,visual_vehicle,frame_index,manual_center_x_px,manual_center_y_px,manual_side,predicted_track_ids,predicted_classes,review_notes
+U01,yellow taxi,40,1188,500,right,3,car,Yellow taxi approaching from right
+U01,yellow taxi,65,1028,516,right,3,car,Before line
+U01,yellow taxi,75,944,532,left,3,car,After line and left event confirmed on this frame
+U01,yellow taxi,100,568,608,left,3,car,Same taxi in foreground
+U02,white minivan,100,996,508,right,71,car,White minivan behind taxi
+U02,white minivan,110,960,512,neutral,71,car,Center near line
+U02,white minivan,120,908,520,left,71,car,After line with left event confirmed at frame 113
+U02,white minivan,160,504,580,left,71,car,Same minivan in foreground
+U03,dark bakery delivery van,130,996,500,right,115,truck,Partially hidden behind white minivan
+U03,dark bakery delivery van,135,976,500,right,115,truck,Own center approximate during partial occlusion
+U03,dark bakery delivery van,145,892,508,left,115,truck,After line with left event confirmed at frame 134
+U03,dark bakery delivery van,160,828,512,left,115|146,car|truck,Two IDs on overlapping boxes for the same visible van
+U03,dark bakery delivery van,175,740,528,left,115,truck,Same van in open view
+U03,dark bakery delivery van,190,652,544,left,115|175,car|truck,Two IDs on overlapping boxes for the same visible van
+U03,dark bakery delivery van,220,416,560,left,115,truck,Bakery lettering visible
+U03,dark bakery delivery van,385,1232,600,right,376,truck,Lettering identifies the van again after out-of-view period and camera pan
+U03,dark bakery delivery van,410,1332,600,right,376,truck,Same van to the right of the ambulance
+U04,ambulance,250,1220,560,right,11,truck,Approaching ambulance with flashing lights
+U04,ambulance,310,1180,576,right,11,truck,Nearer ambulance during pan
+U04,ambulance,325,1016,580,right,11,truck,Before line
+U04,ambulance,330,912,580,left,11,truck,After line with left event confirmed at frame 329
+U04,ambulance,340,660,648,left,11,truck,NewYork-Presbyterian markings
+U04,ambulance,385,824,608,left,11,truck,Same ambulance receding
+U04,ambulance,410,920,596,left,11,truck,Same ambulance partly obscured by street furniture
+U04,ambulance,425,932,548,left,11,truck,Rear of ambulance still left of line by center
+U04,ambulance,427,932,546,left,11,truck,Predicted box grows to include neighboring bus and triggers likely spurious right event
+U04,ambulance,430,932,536,left,11,truck,Box narrows around ambulance again
