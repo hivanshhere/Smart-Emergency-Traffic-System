@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import MetricCard from '../components/MetricCard.jsx';
+import TrackingResults from '../components/TrackingResults.jsx';
 import {
   getAiHealth, getHealth, getLatestTraffic, getValidation, getVideoJob, getVideoResult, startVideoJob,
 } from '../services/trafficApi.js';
@@ -12,6 +13,8 @@ export default function Dashboard() {
   const [check, setCheck] = useState(0);
   const [connection, setConnection] = useState(null);
   const [file, setFile] = useState(null);
+  const [orientation, setOrientation] = useState('horizontal');
+  const [linePercent, setLinePercent] = useState('50');
   const [phase, setPhase] = useState('idle');
   const [error, setError] = useState('');
   const [report, setReport] = useState(null);
@@ -19,6 +22,7 @@ export default function Dashboard() {
   const activeJob = useRef(null);
   const loading = connection?.check !== check;
   const busy = phase === 'uploading' || phase === 'processing';
+  const trackingReady = connection?.ai?.tracking?.status === 'ready';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,7 +66,8 @@ export default function Dashboard() {
     setReport(null);
     setPhase('uploading');
     try {
-      const { id } = await startVideoJob(file, signal);
+      const line = trackingReady ? { orientation, position: Number(linePercent) / 100 } : undefined;
+      const { id } = await startVideoJob(file, signal, line);
       setPhase('processing');
       while (!signal.aborted) {
         const job = await getVideoJob(id, signal);
@@ -92,7 +97,7 @@ export default function Dashboard() {
     failed: 'Processing failed',
   }[phase];
   const aiMessage = loading ? 'Checking YOLO26n…' : connection.ai
-    ? 'YOLO26n ready'
+    ? trackingReady ? 'YOLO26n and ByteTrack ready' : 'YOLO26n ready'
     : connection.apiOnline ? connection.aiError : 'Start the local backend, then refresh status.';
 
   return (
@@ -145,14 +150,42 @@ export default function Dashboard() {
               }}
             />
             <button type="submit" className={buttonStyle} disabled={loading || !connection?.ai || !file || busy}>
-              Start AI processing
+              {connection?.ai && !trackingReady ? 'Start detection only' : 'Start AI processing'}
             </button>
           </div>
+          {trackingReady && (
+            <fieldset className="mt-4 flex flex-wrap items-end gap-3" disabled={busy}>
+              <legend className="text-sm font-semibold text-slate-800">Counting line</legend>
+              <label className="grid gap-1 text-sm text-slate-700">
+                Orientation
+                <select className="rounded-lg border border-slate-300 px-3 py-2" value={orientation}
+                  onChange={(event) => setOrientation(event.target.value)}>
+                  <option value="horizontal">Horizontal</option>
+                  <option value="vertical">Vertical</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-sm text-slate-700">
+                Position (% from {orientation === 'horizontal' ? 'top' : 'left'})
+                <input className="w-40 rounded-lg border border-slate-300 px-3 py-2" type="number"
+                  min="1" max="99" step="1" required value={linePercent}
+                  onChange={(event) => setLinePercent(event.target.value)} />
+              </label>
+            </fieldset>
+          )}
+          {connection?.ai && !trackingReady && (
+            <p className="mt-2 text-sm text-amber-800">
+              Tracking unavailable. {connection.ai.tracking?.error}
+            </p>
+          )}
           <p className="mt-2 text-sm text-slate-600" role="status">{progressText ?? aiMessage}</p>
           {error && <p className="mt-2 text-sm font-medium text-red-700" role="alert">{error}</p>}
         </form>
 
         <TrafficObservations report={report} selectedSource={file?.name} busy={busy} />
+        {(report || busy) && (
+          <TrackingResults tracking={report?.tracking} artifacts={report?.artifacts} busy={busy}
+            vehicleClasses={vehicleClasses} />
+        )}
         <ValidationResults report={validation} />
       </main>
     </>
@@ -178,7 +211,9 @@ export function TrafficObservations({ report, selectedSource, busy }) {
             <div className="mt-5">
               <figure>
                 <img className="w-full rounded-xl bg-slate-100" src={report.artifacts.preview}
-                  alt="Traffic frame annotated with vehicle bounding boxes, classes and confidence scores" />
+                  alt={report.tracking
+                    ? 'Traffic frame with vehicle boxes, class, confidence, tracking IDs and a counting line'
+                    : 'Traffic frame with vehicle boxes, class and confidence'} />
                 <figcaption className="mt-2 text-sm text-slate-600">
                   Peak visible count · Frame {observation.frame_index + 1} at {observation.timestamp_sec.toFixed(2)} s · {report.framesProcessed} frames processed
                 </figcaption>

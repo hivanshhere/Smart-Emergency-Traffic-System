@@ -37,7 +37,7 @@ class VehicleDetector:
         self.confidence = confidence
         self.image_size = image_size
 
-    def detect(self, frame) -> list[Detection]:
+    def predict_boxes(self, frame):
         result = self.model.predict(
             source=frame,
             conf=self.confidence,
@@ -47,10 +47,18 @@ class VehicleDetector:
             save=False,
             verbose=False,
         )[0]
-        boxes = result.boxes
-        return [
-            Detection(VEHICLE_CLASSES[int(class_id)], confidence, tuple(coordinates))
-            for class_id, confidence, coordinates in zip(
-                boxes.cls.tolist(), boxes.conf.tolist(), boxes.xyxy.tolist(), strict=True
-            )
-        ]
+        return result.boxes
+
+    def detect(self, frame) -> list[Detection]:
+        return detections_from_boxes(self.predict_boxes(frame))
+
+
+def detections_from_boxes(boxes) -> list[Detection]:
+    if boxes is None:
+        return []
+    return [
+        Detection(VEHICLE_CLASSES[int(class_id)], confidence, tuple(coordinates))
+        for class_id, confidence, coordinates in zip(
+            boxes.cls.tolist(), boxes.conf.tolist(), boxes.xyxy.tolist(), strict=True
+        )
+    ]

@@ -39,14 +39,16 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
     counts: { car: 1, motorcycle: 0, bus: 0, truck: 0 }, density: 'low',
   };
   const worker = {
-    async check() {},
-    async process(_input, directory) {
+    async check() { return { tracking: { status: 'ready' } }; },
+    async process(_input, directory, line) {
       await gate.promise;
       const runDir = join(directory, 'run-test');
       await mkdir(runDir);
       await writeFile(join(runDir, 'preview.jpg'), 'test preview');
+      if (line) await writeFile(join(runDir, 'crossings.csv'), 'track_id,direction\n1,left\n');
       await writeFile(join(runDir, 'run.json'), JSON.stringify({
         observation, frames_processed: 1, frames_read: 1, density_thresholds: { low_max: 5, medium_max: 15 },
+        ...(line && { tracking: { line, unique_count: 1, crossing_count: 1 } }),
       }));
       return runDir;
     },
@@ -66,15 +68,17 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
   const baseUrl = await startServer(context, createApp(createTrafficService({ worker, outputDir })));
   const trafficUrl = `${baseUrl}/api/traffic`;
   const validHeader = Buffer.from('00000014667479706d703432', 'hex');
-  const upload = (name, body = validHeader, type = 'video/mp4') => fetch(`${trafficUrl}/jobs`, {
+  const upload = (name, body = validHeader, type = 'video/mp4', lineHeaders = {}) => fetch(`${trafficUrl}/jobs`, {
     method: 'POST',
-    headers: { 'Content-Type': type, 'X-Video-Name': encodeURIComponent(name) },
+    headers: { 'Content-Type': type, 'X-Video-Name': encodeURIComponent(name), ...lineHeaders },
     body,
     signal: AbortSignal.timeout(5000),
   });
 
   const health = await fetch(`${trafficUrl}/ai/health`);
-  assert.deepEqual(await health.json(), { status: 'ready', model: 'YOLO26n', maxUploadBytes: MAX_UPLOAD_BYTES });
+  assert.deepEqual(await health.json(), {
+    status: 'ready', model: 'YOLO26n', maxUploadBytes: MAX_UPLOAD_BYTES, tracking: { status: 'ready' },
+  });
   assert.equal((await upload('../secret.mp4')).status, 400);
   assert.equal((await upload('traffic.txt')).status, 415);
   assert.equal((await upload('traffic.mp4', validHeader, 'text/plain')).status, 415);
@@ -106,4 +110,27 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
   assert.equal(preview.headers.get('Content-Type'), 'image/jpeg');
   assert.equal(await preview.text(), 'test preview');
   assert.equal((await fetch(`${jobUrl}/artifacts/run.json`)).status, 404);
+  assert.equal((await fetch(`${jobUrl}/artifacts/crossings`)).status, 404);
+  assert.equal((await upload('traffic.mp4', validHeader, 'video/mp4', {
+    'X-Counting-Line-Orientation': 'horizontal', 'X-Counting-Line-Position': 'NaN',
+  })).status, 400);
+
+  const tracked = await upload('Tracked.mp4', validHeader, 'video/mp4', {
+    'X-Counting-Line-Orientation': 'vertical', 'X-Counting-Line-Position': '0.65',
+  });
+  assert.equal(tracked.status, 202);
+  const trackedUrl = `${baseUrl}${tracked.headers.get('Location')}`;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    status = await fetch(trackedUrl).then((reply) => reply.json());
+    if (status.status !== 'processing') break;
+    await delay(20);
+  }
+  assert.equal(status.status, 'completed');
+  const trackedResult = await fetch(`${trackedUrl}/results`).then((reply) => reply.json());
+  assert.deepEqual(trackedResult.tracking, {
+    line: { orientation: 'vertical', position: 0.65 }, unique_count: 1, crossing_count: 1,
+  });
+  const crossings = await fetch(`${baseUrl}${trackedResult.artifacts.crossings}`);
+  assert.equal(crossings.status, 200);
+  assert.equal(await crossings.text(), 'track_id,direction\n1,left\n');
 });
