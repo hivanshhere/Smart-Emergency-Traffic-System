@@ -42,10 +42,12 @@ export function createVideoWorker(python = process.env.AI_PYTHON || (existsSync(
     async check() {
       const report = await invoke(['--check'], 30_000, 'Unable to start the AI worker. Check the Python environment.');
       if (report?.ready !== true) throw new Error('The AI worker did not report readiness.');
+      return report;
     },
-    async process(video, outputDir) {
+    async process(video, outputDir, line) {
+      const trackingArgs = line ? ['--track', '--line-orientation', line.orientation, '--line-position', String(line.position)] : [];
       const report = await invoke(
-        ['--input', video, '--output-dir', outputDir],
+        ['--input', video, '--output-dir', outputDir, ...trackingArgs],
         30 * 60_000,
         'Video processing failed. Check the video codec and AI setup.',
       );

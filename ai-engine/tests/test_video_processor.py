@@ -7,8 +7,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+from src.counting.line_counter import CountingLine
 from src.detection.vehicle_detector import Detection
 from src.detection.video_processor import detection_row, local_file, open_video, process_video
+from src.tracking.vehicle_tracker import TrackedVehicle
 from src.traffic_analysis.traffic_density import DensityThresholds
 
 
@@ -122,3 +124,49 @@ class VideoProcessorTests(unittest.TestCase):
             self.assertEqual(writer.write.call_count, 2)
             writer.release.assert_called_once_with()
             capture.release.assert_called_once_with()
+
+    def test_tracking_pipeline_keeps_untracked_detections_and_exports_track_events(self):
+        cv2 = Mock()
+        frame = Mock(size=400, shape=(20, 40, 3))
+        capture = cv2.VideoCapture.return_value
+        capture.get.return_value = 25.0
+        capture.read.side_effect = [(True, frame), (True, frame), (False, None)]
+        cv2.getTextSize.return_value = ((12, 8), 3)
+
+        def mock_writer(path, *_):
+            Path(path).write_bytes(b"mock video")
+            return cv2.VideoWriter.return_value
+
+        cv2.VideoWriter.side_effect = mock_writer
+        car_above = Detection("car", 0.8, (10, 2, 16, 8))
+        car_below = Detection("car", 0.8, (10, 12, 16, 18))
+        truck = Detection("truck", 0.7, (20, 6, 30, 12))
+        module = "src.detection.video_processor"
+        with (
+            TemporaryDirectory() as directory,
+            patch.dict(sys.modules, {"cv2": cv2}),
+            patch(f"{module}.VehicleDetector"),
+            patch(f"{module}.detections_from_boxes") as convert,
+            patch(f"{module}.VehicleTracker") as tracker,
+        ):
+            folder = Path(directory)
+            video, weights = folder / "input.mp4", folder / "yolo26n.pt"
+            video.touch()
+            weights.touch()
+            convert.side_effect = [[car_above, truck], [car_below]]
+            tracker.return_value.max_gap = 30
+            tracker.return_value.update.side_effect = [[TrackedVehicle(1, car_above)], [TrackedVehicle(1, car_below)]]
+            run = process_video(video, weights, 0.25, 640, folder, DensityThresholds(), counting_line=CountingLine())
+            report = json.loads((run / "run.json").read_text(encoding="utf-8"))
+            tracking = report["tracking"]
+            self.assertEqual(report["observation"]["visible_count"], 2)
+            self.assertEqual(tracking["unique_count"], 1)
+            self.assertEqual(tracking["last_frame"]["tracked_count"], 1)
+            self.assertEqual(tracking["crossing_count"], 1)
+            self.assertEqual(tracking["recent_crossings"][0]["direction"], "down")
+            self.assertAlmostEqual(tracking["recent_crossings"][0]["timestamp_sec"], 0.02)
+            with (run / "tracks.csv").open(encoding="utf-8", newline="") as stream:
+                self.assertEqual([row["track_id"] for row in csv.DictReader(stream)], ["1", "1"])
+            with (run / "crossings.csv").open(encoding="utf-8", newline="") as stream:
+                self.assertEqual([row["direction"] for row in csv.DictReader(stream)], ["down"])
+            self.assertIn("car 0.80 #1 down", [call.args[1] for call in cv2.putText.call_args_list])

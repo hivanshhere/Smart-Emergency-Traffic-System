@@ -27,12 +27,16 @@ export function getAiHealth(signal) {
   return requestJson('/api/traffic/ai/health', signal, {}, 35_000);
 }
 
-export function startVideoJob(file, signal) {
+export function startVideoJob(file, signal, line) {
   return requestJson('/api/traffic/jobs', signal, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/octet-stream',
       'X-Video-Name': encodeURIComponent(file.name),
+      ...(line && {
+        'X-Counting-Line-Orientation': line.orientation,
+        'X-Counting-Line-Position': String(line.position),
+      }),
     },
     body: file,
   }, 5 * 60_000);

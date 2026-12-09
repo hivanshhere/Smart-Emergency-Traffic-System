@@ -22,6 +22,10 @@ const artifacts = {
   frames: ['frames.csv', 'text/csv'],
   detections: ['detections.csv', 'text/csv'],
 };
+const trackingArtifacts = {
+  tracks: ['tracks.csv', 'text/csv'],
+  crossings: ['crossings.csv', 'text/csv'],
+};
 
 export class TrafficError extends Error {
   constructor(status, message) {
@@ -57,6 +61,17 @@ function validateUpload(request) {
   return { source, extension, bytes };
 }
 
+function countingLine(request) {
+  const orientation = request.get('X-Counting-Line-Orientation');
+  const rawPosition = request.get('X-Counting-Line-Position');
+  if (orientation === undefined && rawPosition === undefined) return undefined;
+  const position = Number(rawPosition ?? '0.5');
+  if (!['horizontal', 'vertical'].includes(orientation) || !(position > 0.005 && position < 0.995)) {
+    throw new TrafficError(400, 'Select a horizontal or vertical line with a position between 0.005 and 0.995.');
+  }
+  return { orientation, position };
+}
+
 async function hasVideoHeader(path, extension) {
   const file = await open(path, 'r');
   const header = Buffer.alloc(12);
@@ -83,8 +98,11 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
 
   async function availability() {
     if (Date.now() < readyUntil) return readiness;
-    checkInFlight ??= worker.check().then(() => {
-      readiness = { status: 'ready', model: 'YOLO26n', maxUploadBytes: MAX_UPLOAD_BYTES };
+    checkInFlight ??= worker.check().then((report) => {
+      readiness = {
+        status: 'ready', model: 'YOLO26n', maxUploadBytes: MAX_UPLOAD_BYTES,
+        ...(report?.tracking && { tracking: report.tracking }),
+      };
       readyUntil = Date.now() + 30_000;
       return readiness;
     }).catch((error) => ({
@@ -96,22 +114,23 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
     return checkInFlight;
   }
 
-  async function processJob(job, input, directory) {
+  async function processJob(job, input, directory, line) {
     let result;
     let failure;
     try {
-      job.runDir = await worker.process(input, directory);
+      job.runDir = await worker.process(input, directory, line);
     } catch (error) {
       failure = error.message;
     }
     if (!failure) {
       try {
-        const { observation, frames_processed, frames_read, density_thresholds, metrics } =
+        const { observation, frames_processed, frames_read, density_thresholds, metrics, tracking } =
           JSON.parse(await readFile(join(job.runDir, 'run.json'), 'utf8'));
-        if (!observation || !Number.isInteger(frames_processed) || frames_processed <= 0) {
-          throw new Error('Missing frame observations');
+        if (!observation || !Number.isInteger(frames_processed) || frames_processed <= 0 || (line && !tracking)) {
+          throw new Error('Missing job results');
         }
-        const links = Object.fromEntries(Object.keys(artifacts).map((name) => [
+        const availableArtifacts = tracking ? { ...artifacts, ...trackingArtifacts } : artifacts;
+        const links = Object.fromEntries(Object.keys(availableArtifacts).map((name) => [
           name, `/api/traffic/jobs/${job.id}/artifacts/${name}`,
         ]));
         result = {
@@ -124,6 +143,7 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
           framesRead: frames_read,
           densityThresholds: density_thresholds,
           ...(metrics && { metrics }),
+          ...(tracking && { tracking }),
           artifacts: links,
         };
       } catch {
@@ -144,6 +164,7 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
 
   async function submit(request) {
     const { source, extension, bytes } = validateUpload(request);
+    const line = countingLine(request);
     if (busy) throw new TrafficError(409, 'A video is already processing. Wait for it to finish and try again.');
     busy = true;
     let directory;
@@ -151,6 +172,9 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
     try {
       const ai = await availability();
       if (ai.status !== 'ready') throw new TrafficError(503, ai.error);
+      if (line && ai.tracking?.status !== 'ready') {
+        throw new TrafficError(503, ai.tracking?.error ?? 'ByteTrack is unavailable.');
+      }
       await mkdir(outputDir, { recursive: true });
       directory = await mkdtemp(join(outputDir, 'job-'));
       input = join(directory, `input${extension}`);
@@ -163,7 +187,7 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
       }
       const job = { id: randomUUID(), status: 'processing', source };
       jobs.set(job.id, job);
-      void processJob(job, input, directory);
+      void processJob(job, input, directory, line);
       return { id: job.id, status: job.status, source };
     } catch (error) {
       if (input) await unlink(input).catch(() => {});
@@ -205,9 +229,12 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
     },
     result: (id) => completedJob(id).result,
     artifact(id, name) {
-      if (!Object.hasOwn(artifacts, name)) throw new TrafficError(404, 'Output not found.');
-      const { runDir } = completedJob(id);
-      const [filename, contentType] = artifacts[name];
+      const file = Object.hasOwn(artifacts, name) ? artifacts[name]
+        : Object.hasOwn(trackingArtifacts, name) ? trackingArtifacts[name] : null;
+      if (!file) throw new TrafficError(404, 'Output not found.');
+      const { runDir, result } = completedJob(id);
+      if (!Object.hasOwn(result.artifacts, name)) throw new TrafficError(404, 'Output not found.');
+      const [filename, contentType] = file;
       return { path: join(runDir, filename), filename, contentType };
     },
   };

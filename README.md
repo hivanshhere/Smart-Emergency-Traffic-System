@@ -2,7 +2,7 @@
 
 A final-year B.Tech Computer Science and Engineering project that uses computer vision to monitor traffic and will evaluate emergency vehicle signal priority and coordinated green corridors in simulation.
 
-**Prototype status.** The local CLI and Express API process recorded traffic video with YOLO26n. The React dashboard uploads a clip, polls the job, and shows the peak frame and its visible counts.
+**Prototype status.** The local CLI and Express API process recorded traffic video with YOLO26n. With ByteTrack available, the React dashboard also shows distinct track IDs and directional counting-line crossings alongside the peak-frame observations.
 
 ## Problem statement
 
@@ -72,7 +72,7 @@ Traffic-Control- System/
         `-- references.md
 ```
 
-Tracking, simulation, and other planned modules use `.gitkeep` placeholders. The original inspection report and research notes document the project's starting point.
+The original inspection report and research notes document the project's starting point.
 
 ## Local setup and run
 
@@ -93,6 +93,7 @@ Place an approved local traffic clip at `ai-engine/samples/traffic.mp4` and the 
 ```powershell
 .\.venv\Scripts\python.exe .\ai-engine\main.py --check
 .\.venv\Scripts\python.exe .\ai-engine\main.py --input '.\ai-engine\samples\traffic.mp4' --weights '.\ai-engine\models\yolo26n.pt' --confidence 0.25 --imgsz 640 --output-dir '.\ai-engine\outputs' --frame-interval 1 --low-max 5 --medium-max 15
+.\.venv\Scripts\python.exe .\ai-engine\main.py --input '.\ai-engine\samples\traffic.mp4' --track --line-orientation horizontal --line-position 0.5
 ```
 
 Each run creates a new `run-*` directory with these outputs.
@@ -105,7 +106,11 @@ Each run creates a new `run-*` directory with these outputs.
 
 Set `--frame-interval N` to run inference on every Nth source frame, starting at frame index 0. The export contains those frames and uses the source FPS divided by N. The dashboard processes every frame with the default confidence, image size and density thresholds. The annotated MP4 uses OpenCV's `mp4v` codec without source audio. The dashboard displays the JPEG and offers the MP4 as a download.
 
-The visible vehicle count measures detections in a single frame. A vehicle can contribute to the count in consecutive frames. Counting unique vehicles that cross a line will require tracking IDs and line-crossing logic. The default density proxy is **low** for 0–5 visible vehicles, **medium** for 6–15, and **high** for 16 or more. These thresholds are configurable and await calibration against traffic data.
+ByteTrack links YOLO26n boxes across frames and gives each confirmed track a video-local ID. A tracking run adds IDs, movement direction when observed, and a counting line to the annotated outputs. It exports `tracks.csv`, `crossings.csv`, and a tracking summary in `run.json`. Tracking requires `lap >= 0.5.12`; `--check` reports detector and tracker readiness. Use `--check --track` to require both. Use interval 1 for best continuity.
+
+- **Visible vehicles** are detector boxes in one frame. The density proxy uses this count and defaults to Low for 0–5, Medium for 6–15, and High for 16 or more.
+- **Unique tracked vehicles** are distinct confirmed ByteTrack IDs across one video. Losing a track or switching IDs can affect the total.
+- **Counting-line crossings** are confirmed moves between sides of the line. Each ID can count once in each direction. A horizontal line uses a fraction of frame height from the top, and a vertical line uses a fraction of width from the left.
 
 ### Backend and dashboard
 
@@ -132,7 +137,7 @@ npm.cmd run dev
 
 Once both servers are running, open the [dashboard](http://127.0.0.1:5173). The API listens on port `3001` by default. [Check API health](http://127.0.0.1:3001/api/health)
 
-Choose a recorded video and select **Start AI processing**. The API accepts MP4, MOV, AVI, MKV and WebM files up to 100 MiB, subject to the installed OpenCV decoder. Once processing finishes, the dashboard shows the source name, peak frame, per-class counts and density for that frame, with links to the exported files.
+Choose a recorded video, configure the counting line, and select **Start AI processing**. The API accepts MP4, MOV, AVI, MKV and WebM files up to 100 MiB, subject to the installed OpenCV decoder. Completed tracking runs show IDs in the last processed frame, class-wise unique counts, recent crossings, and annotated video and CSV downloads. If ByteTrack is unavailable, the dashboard shows its status and offers detection-only processing.
 
 The backend uses the root `.venv` when present. For a different Python executable, set `AI_PYTHON` in `backend/.env`. To change the API port, set `PORT` in the backend's `.env` and update `TRAFFIC_API_TARGET` in the frontend's `.env`. Both directories include an `.env.example`.
 
@@ -140,10 +145,10 @@ The backend uses the root `.venv` when present. For a different Python executabl
 | --- | --- |
 | `GET /api/health` | Express availability |
 | `GET /api/traffic/ai/health` | YOLO26n readiness and upload size limit |
-| `POST /api/traffic/jobs` | Start a job with raw video bytes. Send `Content-Length`, a matching video `Content-Type` or `application/octet-stream`, and the URL-encoded basename in `X-Video-Name`. |
+| `POST /api/traffic/jobs` | Start a job with raw video bytes. Send `Content-Length`, a matching video `Content-Type` or `application/octet-stream`, and the URL-encoded basename in `X-Video-Name`. For tracking, send `X-Counting-Line-Orientation` as `horizontal` or `vertical`, and optionally `X-Counting-Line-Position` (default `0.5`). |
 | `GET /api/traffic/jobs/:id` | Processing, completed or failed |
-| `GET /api/traffic/jobs/:id/results` | Preview-frame metrics and output links |
-| `GET /api/traffic/jobs/:id/artifacts/:name` | One of `preview`, `video`, `frames` or `detections` |
+| `GET /api/traffic/jobs/:id/results` | Preview-frame metrics, tracking summary when available, and output links |
+| `GET /api/traffic/jobs/:id/artifacts/:name` | `preview`, `video`, `frames`, `detections`, plus `tracks` and `crossings` for tracking runs |
 | `GET /api/traffic/latest` | Most recent successful result since the API started, or `awaiting_data` |
 | `GET /api/traffic/validation` | Most recent local ground-truth comparison report, or `awaiting_data` |
 
@@ -165,6 +170,9 @@ For a real-data check, the first three seconds of Roboflow Supervision's `vehicl
 
 ## Documentation
 
+- [Vehicle tracking architecture](docs/architecture/vehicle_tracking.md)
+- [Tracking validation and performance](docs/testing/tracking_validation.md)
+- [Unique vehicle and crossing counts](docs/testing/unique_vehicle_counting.md)
 - Local review workflow, pilot results and annotation format. [Vehicle detection validation](docs/testing/vehicle_detection_validation.md) · [Ground-truth CSV template](docs/testing/ground_truth_template.csv)
 - CPU benchmark and camera-specific density analysis. [Performance results](docs/testing/performance_results.md) · [Density calibration](docs/testing/density_calibration.md)
 - Installed tools, missing packages, and inspection limitations. [System inspection](docs/system_inspection.md)

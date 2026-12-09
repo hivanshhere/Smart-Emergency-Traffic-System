@@ -3,8 +3,10 @@ import json
 import sys
 from pathlib import Path
 
+from src.counting.line_counter import CountingLine
 from src.detection.vehicle_detector import VehicleDetector
 from src.detection.video_processor import VideoInputError, process_video
+from src.tracking.vehicle_tracker import TrackingUnavailable, VehicleTracker
 from src.traffic_analysis.traffic_density import DensityThresholds
 
 
@@ -12,7 +14,7 @@ ENGINE_DIR = Path(__file__).resolve().parent
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Detect and count visible vehicles in a local video.")
+    parser = argparse.ArgumentParser(description="Detect vehicles and optionally track and count line crossings.")
     parser.add_argument("--input", type=Path, help="Local traffic video file (required for processing)")
     parser.add_argument("--weights", type=Path, default=ENGINE_DIR / "models" / "yolo26n.pt",
                         help="Existing local COCO .pt weights (default: ai-engine/models/yolo26n.pt)")
@@ -22,6 +24,10 @@ def main() -> int:
     parser.add_argument("--low-max", type=int, default=5, help="Inclusive low-density count cutoff (default: 5)")
     parser.add_argument("--medium-max", type=int, default=15, help="Inclusive medium-density count cutoff (default: 15)")
     parser.add_argument("--frame-interval", type=int, default=1, help="Process every Nth source frame (default: 1)")
+    parser.add_argument("--track", action="store_true", help="Enable ByteTrack and directional line counting")
+    parser.add_argument("--line-orientation", choices=("horizontal", "vertical"), default="horizontal")
+    parser.add_argument("--line-position", type=float, default=0.5,
+                        help="Line coordinate as a fraction of frame height or width (default: 0.5)")
     parser.add_argument("--check", action="store_true", help="Check the runtime and load the local model without a video")
     parser.add_argument("--json-report", action="store_true", help="Emit a final machine-readable status line")
     args = parser.parse_args()
@@ -33,6 +39,10 @@ def main() -> int:
         parser.error("--imgsz must be positive.")
     if args.frame_interval <= 0:
         parser.error("--frame-interval must be positive.")
+    try:
+        line = CountingLine(args.line_orientation, args.line_position) if args.track else None
+    except ValueError as error:
+        parser.error(str(error))
     if args.check and not args.weights.is_file():
         error_message = "YOLO26n weights are missing. Place yolo26n.pt in ai-engine/models."
         print(error_message, file=sys.stderr)
@@ -44,15 +54,24 @@ def main() -> int:
         thresholds = DensityThresholds(args.low_max, args.medium_max)
         if args.check:
             VehicleDetector(args.weights, args.confidence, args.imgsz)
-            print(json.dumps({"ready": True}) if args.json_report else "YOLO26n loaded successfully.")
+            try:
+                VehicleTracker()
+                tracking = {"status": "ready"}
+            except TrackingUnavailable as error:
+                tracking = {"status": "unavailable", "error": str(error)}
+                if args.track:
+                    raise
+            message = tracking.get("error", "ByteTrack initialized successfully.")
+            print(json.dumps({"ready": True, "tracking": tracking}) if args.json_report
+                  else f"YOLO26n loaded successfully. {message}")
             return 0
         run_dir = process_video(
-            args.input, args.weights, args.confidence, args.imgsz, args.output_dir, thresholds, args.frame_interval
+            args.input, args.weights, args.confidence, args.imgsz, args.output_dir, thresholds, args.frame_interval, line
         )
     except ModuleNotFoundError as error:
         public_error = f"Missing Python dependency ({error.name}). See README.md for setup."
         print(public_error, file=sys.stderr)
-    except VideoInputError as error:
+    except (VideoInputError, TrackingUnavailable) as error:
         public_error = str(error)
         print(f"Video processing failed: {error}", file=sys.stderr)
     except Exception as error:
