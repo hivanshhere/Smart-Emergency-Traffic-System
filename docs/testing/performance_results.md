@@ -30,3 +30,18 @@ A vehicle can appear in multiple frames. Counts are frame detections and may inc
 The bins describe retained prediction confidence after the configured filter. They do not measure how often classifications were correct.
 
 Run manifests, annotated exports and CSVs are in `ai-engine/outputs/benchmarks/run-jr1hnjb0/` and `ai-engine/outputs/benchmarks/run-wkx2y3qf/`. The checkpoint SHA-256 remained `9B09CC8BF347F0FC8A5F7657480587F25DB09B34BF33B0652110FB03A8AD4FEF`.
+
+## Matched YOLO26n and ByteTrack runs
+
+Measurements on 9 December 2026 used Windows 11 build 26320, AMD Ryzen 7 5825U, 16 logical CPUs, CPython 3.14.3 AMD64, Ultralytics 8.4.220, PyTorch 2.15.0 CPU, OpenCV 4.14.0.94 and lap 0.5.14. Within each pair, detection and tracking used the same video, checkpoint, CPU, confidence 0.25, image size 640 and interval 1. Both exported OpenCV MP4 and CSVs. The tracking mode added annotation overlays and tracking CSVs. The processing timer excludes model setup and the first frame read, and includes inference warm-up, the frame loop and exports.
+
+| Source | Mode | Frames | Processing elapsed | FPS | Mean ms/frame | Association ms/frame |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Highway, 3840 × 2160 at 25 FPS | Detection | 75 | 17.44 s | 4.30 | 232.48 | — |
+| Highway, same clip | ByteTrack | 75 | 27.29 s | 2.75 | 363.87 | 1.90 |
+| Urban, 1920 × 1080 at 29.97 FPS | Detection | 469 | 85.51 s | 5.48 | 182.32 | — |
+| Urban, same clip | ByteTrack | 469 | 51.44 s | 9.12 | 109.69 | 1.82 |
+
+Tracking-minus-detection elapsed time per frame was +131.40 ms on the highway and −72.64 ms on the urban clip. Each pair was measured once on a shared workstation. A separate API highway tracking run reached 6.41 FPS. The timed ByteTrack call and ID mapping averaged 1.90 and 1.82 ms/frame respectively. The wall-time differences also reflect work outside association and varied CPU throughput. Matched repeated runs on an idle machine are needed to estimate overall tracking overhead reliably.
+
+Raw runs are under `ai-engine/outputs/tracking-paired-2026-12-09/`. The highway runs are `highway/detection/run-7t23mh1q` and `highway/tracking/run-_wbgcsig`. The urban runs are `urban/detection/run-z8em2682` and `urban/tracking/run-h77de8td`. [Tracking and crossing review](tracking_validation.md)
