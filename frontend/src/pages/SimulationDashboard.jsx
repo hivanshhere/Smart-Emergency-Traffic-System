@@ -8,10 +8,7 @@ const modes = { fixed_time: 'Fixed-Time Baseline', emergency_priority: 'Emergenc
 const phases = { idle: 'Idle', starting: 'Starting', running: 'Running', stopping: 'Stopping',
   completed: 'Completed', stopped: 'Stopped', failed: 'Failed' };
 const activePhases = new Set(['starting', 'running', 'stopping']);
-const button = 'rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:opacity-60';
-const input = 'mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2';
-
-export default function SimulationDashboard() {
+export default function SimulationDashboard({ onStatus }) {
   const [health, setHealth] = useState(null);
   const [session, setSession] = useState({ status: 'idle' });
   const [settings, setSettings] = useState({ mode: 'fixed_time', seed: '42', gui: false });
@@ -25,6 +22,10 @@ export default function SimulationDashboard() {
   const currentJob = useRef(null);
   const jobId = session.jobId;
   const active = activePhases.has(session.status);
+
+  useEffect(() => {
+    if (session.jobId || health?.ready) onStatus?.(session);
+  }, [health, onStatus, session]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -110,53 +111,60 @@ export default function SimulationDashboard() {
   const result = jobId && results?.jobId === jobId ? results.result : null;
   const shownSettings = active ? session : settings;
   return (
-    <main className="mx-auto grid max-w-6xl gap-4 px-5 py-7 sm:px-8">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight text-slate-950">SUMO Simulation</h1>
-        <p className="mt-2 text-slate-600">Single-junction traffic and emergency priority</p>
-      </div>
-      <section className="surface p-5" aria-label="Simulation controls">
-        <form onSubmit={submit} className="flex flex-wrap items-end gap-3 text-sm text-slate-700">
+    <div className="page-stack">
+      <div className="page-heading"><div>
+        <h1>SUMO Simulation</h1>
+        <p>Single-junction traffic and emergency priority</p>
+      </div></div>
+      <section className="surface panel" aria-label="Simulation controls">
+        <div className="panel-heading">
+          <h2 className="panel-title">Simulation controls</h2>
+          <span className={`tag ${active ? 'good' : session.status === 'failed' ? 'bad' : 'neutral'}`} role="status"><i />{phases[session.status]}</span>
+        </div>
+        <form onSubmit={submit} className="simulation-form">
           <label>Mode
-            <select className={input} value={shownSettings.mode} disabled={active || Boolean(pending)}
+            <select value={shownSettings.mode} disabled={active || Boolean(pending)}
               onChange={(e) => setSettings({ ...settings, mode: e.target.value })}>
               {Object.entries(modes).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
             </select>
           </label>
           <label>Seed
-            <input className={`w-32 ${input}`} type="number" min="0" max="2147483647" step="1" required
+            <input type="number" min="0" max="2147483647" step="1" required
               value={shownSettings.seed} disabled={active || Boolean(pending)}
               onChange={(e) => setSettings({ ...settings, seed: e.target.value })} />
           </label>
           <label>Display
-            <select className={input} value={shownSettings.gui ? 'gui' : 'headless'} disabled={active || Boolean(pending)}
+            <select value={shownSettings.gui ? 'gui' : 'headless'} disabled={active || Boolean(pending)}
               onChange={(e) => setSettings({ ...settings, gui: e.target.value === 'gui' })}>
               <option value="headless">Headless</option><option value="gui" disabled={!health?.gui}>SUMO-GUI</option>
             </select>
           </label>
-          <button type="submit" className={`${button} border-emerald-700 bg-emerald-900 text-white enabled:hover:bg-emerald-800`}
+          <button type="submit" className="control primary"
             disabled={!health?.ready || active || Boolean(pending)}>{pending === 'start' ? 'Starting…' : 'Start Simulation'}</button>
-          {active && <button type="button" className={`${button} enabled:hover:bg-slate-50`} disabled={session.status === 'stopping' || Boolean(pending)}
+          {active && <button type="button" className="control secondary" disabled={session.status === 'stopping' || Boolean(pending)}
             onClick={() => submit()}>{pending === 'stop' || session.status === 'stopping' ? 'Stopping…' : 'Stop Simulation'}</button>}
-          {!active && <button type="button" className={`${button} enabled:hover:bg-slate-50`} disabled={Boolean(pending)}
+          {!active && <button type="button" className="control secondary" disabled={Boolean(pending)}
             onClick={() => { setHealth(null); setError(''); setRefresh((value) => value + 1); }}>Refresh status</button>}
         </form>
         <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-700" role="status">
-          <strong>{phases[session.status]}</strong>
           <span>{health === null ? 'Checking SUMO…' : health.ready ? 'SUMO ready' : 'SUMO unavailable'}</span>
           {session.mode && <span>{modes[session.mode]} · Seed {session.seed} · {session.gui ? 'SUMO-GUI' : 'Headless'}</span>}
           {session.time_s != null && <span>Simulation time {session.time_s} s</span>}
           {stale && active && <span className="font-semibold text-amber-800">Live update stale · retrying</span>}
         </div>
-        {(error || session.error) && <p className="mt-3 text-sm font-medium text-red-700" role="alert">{error || session.error}</p>}
+        {(error || session.error) && <p className="inline-error mt-3" role="alert">{error || session.error}</p>}
       </section>
       {session.snapshot && <SimulationState snapshot={session.snapshot} />}
-      {result && <section className="surface p-5" aria-label="Simulation results">
-        <h3 className="font-semibold text-slate-950">{result.status === 'stopped' ? 'Partial results' : 'Simulation results'}</h3>
+      {result && <section className="surface panel" aria-label="Simulation results">
+        <h2 className="panel-title">{result.status === 'stopped' ? 'Partial results' : 'Simulation results'}</h2>
         <p className="mt-2 text-sm text-slate-700">{result.vehicles_inserted} inserted · {result.vehicles_arrived} arrived · {result.vehicles_remaining} remaining</p>
         {result.ambulance?.travel_time_s != null && <p className="mt-1 text-sm text-slate-700">Ambulance travel time {result.ambulance.travel_time_s} s</p>}
       </section>}
+      {!session.snapshot && !active && !result && <section className="surface panel empty-feature">
+        <span className="empty-icon" aria-hidden="true">✛</span>
+        <h2>Junction preview</h2><p>Start a SUMO run to see the simulated intersection, traffic signals and ambulance position.</p>
+      </section>}
       {jobId && resultsError === jobId && !active && !result && <p className="text-sm text-red-700">Simulation results could not be loaded.</p>}
-    </main>
+    </div>
   );
 }
