@@ -9,7 +9,8 @@ from sumo_runtime import sumo_binary
 
 
 SIMULATION = Path(__file__).resolve().parents[1]
-APPROACHES = ("N", "E", "S", "W")
+APPROACH_COORDINATES = {"N": (200, 400), "E": (400, 200), "S": (200, 0), "W": (0, 200)}
+APPROACHES = tuple(APPROACH_COORDINATES)
 JUNCTION = "J0"
 
 
@@ -23,7 +24,7 @@ def plain_network(directory):
     ET.SubElement(nodes, "node", id=JUNCTION, x="200", y="200", type="traffic_light")
     edges = ET.Element("edges")
     turns = ET.Element("connections")
-    for index, (approach, x, y) in enumerate(zip(APPROACHES, (200, 400, 200, 0), (400, 200, 0, 200), strict=True)):
+    for index, (approach, (x, y)) in enumerate(APPROACH_COORDINATES.items()):
         ET.SubElement(nodes, "node", id=approach, x=str(x), y=str(y), type="dead_end")
         inbound = f"{approach}_in"
         for name, start, end in ((inbound, approach, JUNCTION), (f"{approach}_out", JUNCTION, approach)):
