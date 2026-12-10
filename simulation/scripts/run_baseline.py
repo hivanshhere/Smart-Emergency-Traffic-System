@@ -62,7 +62,7 @@ def vehicle_results(inserted, arrived, tripinfo):
     return vehicles
 
 
-def simulate(connection, folder, max_time_s, priority_settings=None, approach_distance_m=100.0):
+def simulate(connection, folder, max_time_s, priority_settings=None, approach_distance_m=100.0, live=None):
     from traci.constants import VAR_LANE_ID, VAR_POSITION, VAR_ROAD_ID, VAR_SPEED
 
     simulation = connection.simulation
@@ -72,8 +72,8 @@ def simulate(connection, folder, max_time_s, priority_settings=None, approach_di
     signal_ids = connection.trafficlight.getIDList()
     if not signal_ids:
         raise ValueError("The scenario has no traffic lights.")
-    plan = SignalPlan(connection.trafficlight) if priority_settings else None
-    controller = EmergencyPriority(connection.trafficlight, plan, priority_settings) if plan else None
+    plan = SignalPlan(connection.trafficlight) if priority_settings or live else None
+    controller = EmergencyPriority(connection.trafficlight, plan, priority_settings) if priority_settings else None
     network = ET.parse(NETWORK).getroot()
     inbound = {link.get("from") for link in network.findall(f"./connection[@tl='{JUNCTION}']")}
     inserted = {}
@@ -84,6 +84,8 @@ def simulate(connection, folder, max_time_s, priority_settings=None, approach_di
     red_stopped_steps = collision_vehicle_events = teleport_starts = 0
     approach_stopped_steps = 0
     queue_samples = []
+    ambulance = None
+    stopped = False
 
     with ExitStack() as stack:
         positions = csv_writer(stack, folder, "vehicle_positions.csv", POSITION_FIELDS)
@@ -91,14 +93,23 @@ def simulate(connection, folder, max_time_s, priority_settings=None, approach_di
         time_s = simulation.getTime()
         minimum_expected = simulation.getMinExpectedNumber()
         while True:
-            for observation in signal_observations(connection, time_s, signal_ids):
+            observations = list(signal_observations(connection, time_s, signal_ids))
+            for observation in observations:
                 signals.writerow(observation)
                 signal_id = observation["signal_id"]
                 phase = (observation["program_id"], observation["phase_index"], observation["state"])
                 if phase != last_signal.get(signal_id):
                     phase_changes.append(observation)
                     last_signal[signal_id] = phase
-            if minimum_expected == 0 or time_s >= max_time_s or (controller and controller.error):
+            finished = minimum_expected == 0 or time_s >= max_time_s or bool(controller and controller.error)
+            if live:
+                stopped = live.stop.is_set()
+                live.observe(time_s, observations, ambulance, plan, controller, AMBULANCE in arrived, finished or stopped)
+            if finished or stopped:
+                break
+            if live and live.stop.wait(live.step_delay):
+                stopped = True
+                live.observe(time_s, observations, ambulance, plan, controller, AMBULANCE in arrived, True)
                 break
             connection.simulationStep()
             time_s = simulation.getTime()
@@ -138,7 +149,7 @@ def simulate(connection, folder, max_time_s, priority_settings=None, approach_di
                 controller.tick(time_s, ambulance, occupied)
 
     return {
-        "simulation_time_s": time_s, "inserted": inserted, "arrived": arrived,
+        "simulation_time_s": time_s, "inserted": inserted, "arrived": arrived, "stopped_by_operator": stopped,
         "minimum_expected_remaining": minimum_expected, "collision_vehicle_events": collision_vehicle_events,
         "teleport_starts": teleport_starts, "traffic_light_ids": signal_ids, "phase_transitions": phase_changes,
         "ambulance_observed_edges": ambulance_edges, "ambulance_stopped_near_red_steps": red_stopped_steps,
@@ -156,7 +167,7 @@ def simulate(connection, folder, max_time_s, priority_settings=None, approach_di
     }
 
 
-def run_scenario(args, output=SIMULATION / "results", priority_settings=None, approach_distance_m=100.0):
+def run_scenario(args, output=SIMULATION / "results", priority_settings=None, approach_distance_m=100.0, live=None):
     from traci import getConnection, start
 
     binary = sumo_binary("sumo-gui" if args.gui else "sumo")
@@ -170,13 +181,16 @@ def run_scenario(args, output=SIMULATION / "results", priority_settings=None, ap
     ]
     if args.gui:
         command.extend(("--start", "--quit-on-end", "--delay", str(args.gui_delay_ms)))
-    version = start(command, label="baseline", doSwitch=False)
+    options = {"stdout": sys.stderr, "numRetries": 4} if live else {}
+    version = start(command, label="baseline", doSwitch=False, **options)
     connection = getConnection("baseline")
     try:
         gui_views = connection.gui.getIDList() if args.gui else ()
         if args.gui and not gui_views:
             raise ValueError("SUMO-GUI connected but did not open a view.")
-        observations = simulate(connection, folder, args.max_time, priority_settings, approach_distance_m)
+        if live:
+            live.listen()
+        observations = simulate(connection, folder, args.max_time, priority_settings, approach_distance_m, live)
     finally:
         connection.close()
 
@@ -190,6 +204,8 @@ def run_scenario(args, output=SIMULATION / "results", priority_settings=None, ap
     if (observations["collision_vehicle_events"] or observations["teleport_starts"]
             or (observations["priority"] and observations["priority"]["error"])):
         status = "invalid"
+    elif observations["stopped_by_operator"]:
+        status = "stopped"
     elif observations["minimum_expected_remaining"] or remaining:
         status = "time_limit"
     else:

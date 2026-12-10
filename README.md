@@ -156,6 +156,12 @@ The backend uses the root `.venv` when present. For a different Python executabl
 
 The loopback API runs one job at a time with a 30-minute worker timeout. It removes the temporary input when the job ends. Exports remain under `ai-engine/outputs/jobs/` and job URLs are valid until the backend restarts.
 
+### SUMO Simulation dashboard
+
+Start the same backend and frontend and open **SUMO Simulation** in Smart Traffic Monitor. Choose fixed-time or emergency-priority mode, seed and Headless or SUMO-GUI, then select **Start Simulation**. The dashboard polls actual TraCI snapshots for ambulance position, per-approach signals and the timestamped priority timeline. **Stop Simulation** closes the owned SUMO session and saves a partial report. The backend uses the existing project Python environment by default, with `SIMULATION_PYTHON` available as a server-side override.
+
+The simulation endpoints are `GET /api/simulation/health`, `POST /api/simulation/start`, `GET /api/simulation/status`, `GET /api/simulation/state`, `POST /api/simulation/stop` and `GET /api/simulation/results`. [REST inputs and statuses](docs/simulation/live_state_api.md) · [Mentor demo steps](docs/simulation/dashboard_demo_guide.md)
+
 ### Tests
 
 Run these commands from the project root. The Python tests cover validation, counting, density, frame sampling and output generation with mocked adapters. The Express tests cover uploads, job status, results, and artifact routing with a test worker.
@@ -205,4 +211,4 @@ Each stage advances after its results have been reviewed.
 
 ## Current boundaries
 
-The current implementation covers offline video processing, a loopback dashboard and API, and a standalone SUMO fixed-time baseline. Dashboard-to-SUMO integration, emergency priority control, Atlas connectivity and custom emergency vehicle detection are planned milestones.
+The current implementation covers offline video processing and a loopback dashboard with fixed-time and emergency-priority SUMO runs. Atlas connectivity, multi-junction scenarios and custom emergency vehicle detection are planned milestones.
