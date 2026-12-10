@@ -4,21 +4,24 @@ import json
 import sys
 from collections import Counter
 from contextlib import ExitStack
+from dataclasses import asdict
 from pathlib import Path
+from statistics import mean
 from tempfile import mkdtemp
 from xml.etree import ElementTree as ET
 
+from emergency_priority import AMBULANCE, JUNCTION, NETWORK, EmergencyPriority, SignalPlan, observe_ambulance
 from sumo_runtime import sumo_binary
 
 
 SIMULATION = Path(__file__).resolve().parents[1]
 CONFIG = SIMULATION / "config" / "single_junction.sumocfg"
-AMBULANCE = "ambulance_0"
+MEASUREMENT_WINDOW_S = 420
 SIGNAL_FIELDS = ("time_s", "signal_id", "program_id", "phase_index", "state", "next_switch_s")
 POSITION_FIELDS = ("time_s", "vehicle_id", "edge_id", "lane_id", "x_m", "y_m", "speed_m_s")
 VEHICLE_FIELDS = (
     "vehicle_id", "vehicle_type", "route_id", "route_edges", "status", "departure_s", "arrival_s",
-    "travel_time_s", "elapsed_travel_s", "waiting_time_s",
+    "travel_time_s", "elapsed_travel_s", "waiting_time_s", "time_loss_s",
 )
 
 
@@ -54,22 +57,33 @@ def vehicle_results(inserted, arrived, tripinfo):
             "departure_s": float(trip.get("depart")), "arrival_s": float(trip.get("arrival")) if complete else None,
             "travel_time_s": duration if complete else None, "elapsed_travel_s": duration,
             "waiting_time_s": float(trip.get("waitingTime")),
+            "time_loss_s": float(trip.get("timeLoss")),
         })
     return vehicles
 
 
-def simulate(connection, folder, max_time_s):
+def simulate(connection, folder, max_time_s, priority_settings=None, approach_distance_m=100.0):
+    from traci.constants import VAR_LANE_ID, VAR_POSITION, VAR_ROAD_ID, VAR_SPEED
+
     simulation = connection.simulation
+    if simulation.getDeltaT() != 1.0:
+        raise ValueError("The fixed-time comparison expects one-second simulation steps.")
     vehicle = connection.vehicle
     signal_ids = connection.trafficlight.getIDList()
     if not signal_ids:
         raise ValueError("The scenario has no traffic lights.")
+    plan = SignalPlan(connection.trafficlight) if priority_settings else None
+    controller = EmergencyPriority(connection.trafficlight, plan, priority_settings) if plan else None
+    network = ET.parse(NETWORK).getroot()
+    inbound = {link.get("from") for link in network.findall(f"./connection[@tl='{JUNCTION}']")}
     inserted = {}
     arrived = set()
     phase_changes = []
     last_signal = {}
     ambulance_edges = []
     red_stopped_steps = collision_vehicle_events = teleport_starts = 0
+    approach_stopped_steps = 0
+    queue_samples = []
 
     with ExitStack() as stack:
         positions = csv_writer(stack, folder, "vehicle_positions.csv", POSITION_FIELDS)
@@ -84,7 +98,7 @@ def simulate(connection, folder, max_time_s):
                 if phase != last_signal.get(signal_id):
                     phase_changes.append(observation)
                     last_signal[signal_id] = phase
-            if minimum_expected == 0 or time_s >= max_time_s:
+            if minimum_expected == 0 or time_s >= max_time_s or (controller and controller.error):
                 break
             connection.simulationStep()
             time_s = simulation.getTime()
@@ -97,33 +111,57 @@ def simulate(connection, folder, max_time_s):
                     "vehicle_type": vehicle.getTypeID(vehicle_id), "route_id": vehicle.getRouteID(vehicle_id),
                     "route_edges": vehicle.getRoute(vehicle_id),
                 }
-            for vehicle_id in vehicle.getIDList():
-                edge = vehicle.getRoadID(vehicle_id)
-                speed = vehicle.getSpeed(vehicle_id)
+                vehicle.subscribe(vehicle_id, (VAR_ROAD_ID, VAR_SPEED, VAR_LANE_ID, VAR_POSITION))
+            active_ids = vehicle.getIDList()
+            samples = vehicle.getAllSubscriptionResults()
+            occupied = 0
+            queue = 0
+            for vehicle_id in active_ids:
+                sample = samples[vehicle_id]
+                edge, speed = sample[VAR_ROAD_ID], sample[VAR_SPEED]
                 positions.writerow(dict(zip(POSITION_FIELDS, (
-                    time_s, vehicle_id, edge, vehicle.getLaneID(vehicle_id), *vehicle.getPosition(vehicle_id), speed,
+                    time_s, vehicle_id, edge, sample[VAR_LANE_ID], *sample[VAR_POSITION], speed,
                 ), strict=True)))
-                if vehicle_id == AMBULANCE:
-                    if not ambulance_edges or ambulance_edges[-1] != edge:
-                        ambulance_edges.append(edge)
-                    upcoming_signals = vehicle.getNextTLS(vehicle_id)
-                    if upcoming_signals and upcoming_signals[0][3] == "r" and speed < 0.1:
-                        red_stopped_steps += 1
+                queue += vehicle_id != AMBULANCE and edge in inbound and speed < 0.1
+                occupied += plan is not None and edge in plan.internal_edges
+            if time_s <= MEASUREMENT_WINDOW_S:
+                queue_samples.append(queue)
+            ambulance = observe_ambulance(vehicle, active_ids, inserted)
+            if ambulance:
+                if not ambulance_edges or ambulance_edges[-1] != ambulance.road:
+                    ambulance_edges.append(ambulance.road)
+                upcoming = ambulance.next_signal
+                if upcoming and upcoming[0] == JUNCTION and ambulance.speed_m_s < 0.1:
+                    red_stopped_steps += upcoming[3] == "r"
+                    approach_stopped_steps += 0 <= upcoming[2] <= approach_distance_m
+            if controller:
+                controller.tick(time_s, ambulance, occupied)
 
     return {
         "simulation_time_s": time_s, "inserted": inserted, "arrived": arrived,
         "minimum_expected_remaining": minimum_expected, "collision_vehicle_events": collision_vehicle_events,
         "teleport_starts": teleport_starts, "traffic_light_ids": signal_ids, "phase_transitions": phase_changes,
         "ambulance_observed_edges": ambulance_edges, "ambulance_stopped_near_red_steps": red_stopped_steps,
+        "ambulance_intersection_wait_s": approach_stopped_steps, "ambulance_wait_zone_m": approach_distance_m,
+        "normal_queue_window_samples": len(queue_samples),
+        "normal_avg_queue_vehicles": mean(queue_samples) if queue_samples else None,
+        "normal_max_queue_vehicles": max(queue_samples, default=None),
+        "priority": {
+            "settings": asdict(priority_settings), "request_time_s": controller.request_s,
+            "actual_green_time_s": controller.green_s, "junction_entry_s": controller.entry_s,
+            "junction_exit_s": controller.exit_s, "request_to_green_s": (
+                controller.green_s - controller.request_s if controller.green_s is not None else None
+            ), "final_state": controller.stage, "error": controller.error, "events": controller.events,
+        } if controller else None,
     }
 
 
-def run(args, output=SIMULATION / "results"):
+def run_scenario(args, output=SIMULATION / "results", priority_settings=None, approach_distance_m=100.0):
     from traci import getConnection, start
 
     binary = sumo_binary("sumo-gui" if args.gui else "sumo")
     output.mkdir(parents=True, exist_ok=True)
-    folder = Path(mkdtemp(prefix="baseline-", dir=output))
+    folder = Path(mkdtemp(prefix="priority-" if priority_settings else "baseline-", dir=output))
     tripinfo = folder / "tripinfo.xml"
     command = [
         binary, "-c", str(CONFIG), "--seed", str(args.seed), "--no-step-log", "true",
@@ -138,7 +176,7 @@ def run(args, output=SIMULATION / "results"):
         gui_views = connection.gui.getIDList() if args.gui else ()
         if args.gui and not gui_views:
             raise ValueError("SUMO-GUI connected but did not open a view.")
-        observations = simulate(connection, folder, args.max_time)
+        observations = simulate(connection, folder, args.max_time, priority_settings, approach_distance_m)
     finally:
         connection.close()
 
@@ -149,7 +187,8 @@ def run(args, output=SIMULATION / "results"):
     vehicles = vehicle_results(inserted, arrived, tripinfo)
     ambulance = next((row for row in vehicles if row["vehicle_id"] == AMBULANCE), None)
     remaining = len(inserted) - len(arrived)
-    if observations["collision_vehicle_events"] or observations["teleport_starts"]:
+    if (observations["collision_vehicle_events"] or observations["teleport_starts"]
+            or (observations["priority"] and observations["priority"]["error"])):
         status = "invalid"
     elif observations["minimum_expected_remaining"] or remaining:
         status = "time_limit"
@@ -159,19 +198,39 @@ def run(args, output=SIMULATION / "results"):
         writer = csv_writer(stack, folder, "vehicles.csv", VEHICLE_FIELDS)
         for row in vehicles:
             writer.writerow({**row, "route_edges": " ".join(row["route_edges"])})
+    normal = [row for row in vehicles if row["vehicle_id"] != AMBULANCE and row["status"] == "arrived"]
+    normal_at_window = sum(row["arrival_s"] < MEASUREMENT_WINDOW_S for row in normal)
     summary = {
         "scenario": CONFIG.stem, "mode": "gui" if args.gui else "headless", "seed": args.seed,
+        "strategy": "emergency_priority" if priority_settings else "fixed_time",
         "sumo_version": version[1], "status": status, "gui_view_ids": gui_views, **observations,
         "vehicles_inserted": len(inserted), "vehicles_arrived": len(arrived), "vehicles_remaining": remaining,
         "arrivals_by_type": dict(Counter(row["vehicle_type"] for row in vehicles if row["status"] == "arrived")),
         "ambulance": ambulance, "vehicles": vehicles,
+        "normal_traffic": {
+            "mean_waiting_s": mean(row["waiting_time_s"] for row in normal) if normal else None,
+            "mean_time_loss_s": mean(row["time_loss_s"] for row in normal) if normal else None,
+            "mean_travel_s": mean(row["travel_time_s"] for row in normal) if normal else None,
+            "max_queue_vehicles": observations["normal_max_queue_vehicles"],
+            "mean_queue_vehicles": observations["normal_avg_queue_vehicles"],
+            "queue_samples": observations["normal_queue_window_samples"],
+            "arrived": len(normal), "remaining": remaining - int(ambulance is not None and ambulance["status"] == "remaining"),
+            "arrivals_before_420_s": normal_at_window,
+            "throughput_veh_h": normal_at_window * 3600 / MEASUREMENT_WINDOW_S
+            if observations["simulation_time_s"] >= MEASUREMENT_WINDOW_S else None,
+        },
     }
     with (folder / "summary.json").open("x", encoding="utf-8") as stream:
         json.dump(summary, stream, indent=2, allow_nan=False)
         stream.write("\n")
     print(f"{status}: {len(arrived)}/{len(inserted)} arrived after {summary['simulation_time_s']:.0f} s.")
     print(f"Results: {folder}")
-    return status == "completed"
+    return folder, summary
+
+
+def run(args, output=SIMULATION / "results"):
+    _, summary = run_scenario(args, output)
+    return summary["status"] == "completed"
 
 
 def main():
