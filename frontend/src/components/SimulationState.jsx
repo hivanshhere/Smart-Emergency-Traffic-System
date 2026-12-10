@@ -43,9 +43,17 @@ function JunctionCanvas({ geometry, ambulance, approaches }) {
         else ctx.lineTo(x, y);
       });
     };
-    ctx.fillStyle = '#f1f5f3';
+    ctx.fillStyle = '#eaf2fa';
     ctx.fillRect(0, 0, size, size);
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = '#d6e4f1';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let offset = 24; offset < size; offset += 24) {
+      ctx.moveTo(offset, 0); ctx.lineTo(offset, size);
+      ctx.moveTo(0, offset); ctx.lineTo(size, offset);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#243c57';
     ctx.lineWidth = Math.max(3, 3.2 * scale);
     for (const lane of geometry.lanes) {
       path(lane);
@@ -53,8 +61,16 @@ function JunctionCanvas({ geometry, ambulance, approaches }) {
     }
     path(geometry.junction);
     ctx.closePath();
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#243c57';
     ctx.fill();
+    ctx.strokeStyle = '#6b8299';
+    ctx.lineWidth = .8;
+    ctx.setLineDash([4, 5]);
+    for (const lane of geometry.lanes) {
+      path(lane);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     ctx.textAlign = 'center';
     ctx.font = '600 16px system-ui';
     for (const [side, x, y] of [['N', 240, 30], ['S', 240, 460], ['W', 31, 225], ['E', 449, 225]]) {
@@ -63,6 +79,10 @@ function JunctionCanvas({ geometry, ambulance, approaches }) {
     }
     if (ambulance.active && ambulance.position) {
       const [x, y] = point(ambulance.position);
+      ctx.beginPath();
+      ctx.arc(x, y, 12, 0, Math.PI * 2);
+      ctx.fillStyle = '#e11d4855';
+      ctx.fill();
       ctx.beginPath();
       ctx.arc(x, y, 7, 0, Math.PI * 2);
       ctx.fillStyle = '#e11d48';
@@ -75,7 +95,7 @@ function JunctionCanvas({ geometry, ambulance, approaches }) {
 
   return <canvas ref={canvas} width="480" height="480" role="img"
     aria-label={`SUMO four-way intersection${ambulance.active ? `, ambulance on ${ambulance.lane}` : ''}`}
-    className="block w-full max-w-[480px] rounded-xl" />;
+    className="sim-map" />;
 }
 
 function Detail({ label, children }) {
@@ -91,12 +111,12 @@ function EventTimeline({ events }) {
     return title ? [{ title, time: entry.time_s }] : [];
   });
   return (
-    <section className="surface p-5" aria-labelledby="simulation-events">
-      <h3 id="simulation-events" className="font-semibold text-slate-950">Emergency event timeline</h3>
+    <section className="surface panel" aria-labelledby="simulation-events">
+      <h2 id="simulation-events" className="panel-title">Emergency event timeline</h2>
       {items.length === 0 ? <p className="mt-2 text-sm text-slate-600">Waiting for simulation events.</p> :
         <ol className="mt-3 divide-y divide-slate-100 text-sm text-slate-700">
           {items.map(({ title, time }, index) => <li key={index} className="flex gap-4 py-2">
-            <span className="w-16 shrink-0 tabular-nums text-slate-500">{time} s</span><span>{title}</span>
+            <span className="tag neutral w-16 shrink-0 tabular-nums">{time} s</span><span>{title}</span>
           </li>)}
         </ol>}
     </section>
@@ -107,15 +127,15 @@ export function SimulationState({ snapshot }) {
   const { ambulance, signal, priority, geometry } = snapshot;
   return (
     <>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="surface p-5" aria-labelledby="junction-map">
-          <h3 id="junction-map" className="mb-3 font-semibold text-slate-950">Junction {signal.signal_id}</h3>
+      <div className="simulation-grid">
+        <section className="surface panel" aria-labelledby="junction-map">
+          <div className="panel-heading"><h2 id="junction-map" className="panel-title">Junction {signal.signal_id}</h2><span className="tag neutral">SUMO geometry</span></div>
           <JunctionCanvas geometry={geometry} ambulance={ambulance} approaches={signal.approaches} />
           <p className="mt-2 text-sm text-slate-600"><span className="text-rose-700" aria-hidden="true">●</span> Simulated ambulance · SUMO coordinates</p>
         </section>
         <div className="grid content-start gap-4">
-          <section className="surface p-5" aria-labelledby="signal-state">
-            <h3 id="signal-state" className="font-semibold text-slate-950">Traffic signal</h3>
+          <section className="surface panel" aria-labelledby="signal-state">
+            <h2 id="signal-state" className="panel-title">Traffic signal</h2>
             <p className="mt-2 text-sm text-slate-700">
               Phase {signal.phase_index} · {signal.phase_name.replaceAll('_', ' ')} · {signal.remaining_s} s until scheduled change
             </p>
@@ -126,8 +146,8 @@ export function SimulationState({ snapshot }) {
             <div className="mt-3 flex flex-wrap gap-2">
               {Object.entries(sides).map(([side, label]) => {
                 const state = lightState(signal.approaches[side]);
-                return <span key={side} className="rounded-md border border-slate-200 px-2 py-1 text-sm font-medium"
-                  style={{ color: colors[state] }}>{label} {state}</span>;
+                return <span key={side} className={`tag ${{ Green: 'good', Yellow: 'working', Red: 'bad' }[state] ?? 'neutral'}`}
+                  ><i />{label} {state}</span>;
               })}
             </div>
             <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
@@ -137,8 +157,8 @@ export function SimulationState({ snapshot }) {
               <Detail label="Recovery">{priority.recovered ? 'Fixed cycle resumed' : priority.recovering ? 'In progress' : '—'}</Detail>
             </dl>
           </section>
-          <section className="surface p-5" aria-labelledby="sim-ambulance">
-            <h3 id="sim-ambulance" className="font-semibold text-slate-950">Simulated ambulance</h3>
+          <section className="surface panel" aria-labelledby="sim-ambulance">
+            <h2 id="sim-ambulance" className="panel-title">Simulated ambulance</h2>
             <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
               <Detail label="SUMO ID">{ambulance.vehicle_id}</Detail>
               <Detail label="Junction status">{ambulance.junction_status.replaceAll('_', ' ')}</Detail>
