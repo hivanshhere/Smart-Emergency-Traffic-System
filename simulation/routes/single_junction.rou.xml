@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<routes>
+    <vType id="car" vClass="passenger" length="4.7" maxSpeed="13.89"/>
+    <vType id="bus" vClass="bus" length="12" maxSpeed="11.11"/>
+    <vType id="truck" vClass="truck" length="10" maxSpeed="11.11"/>
+    <vType id="ambulance" vClass="passenger" guiShape="emergency" length="6" maxSpeed="13.89" color="1,0.2,0.2">
+        <param key="has.bluelight.device" value="false"/>
+    </vType>
+
+    <route id="N_right" edges="N_in W_out"/>
+    <route id="N_straight" edges="N_in S_out"/>
+    <route id="N_left" edges="N_in E_out"/>
+    <route id="E_right" edges="E_in N_out"/>
+    <route id="E_straight" edges="E_in W_out"/>
+    <route id="E_left" edges="E_in S_out"/>
+    <route id="S_right" edges="S_in E_out"/>
+    <route id="S_straight" edges="S_in N_out"/>
+    <route id="S_left" edges="S_in W_out"/>
+    <route id="W_right" edges="W_in S_out"/>
+    <route id="W_straight" edges="W_in E_out"/>
+    <route id="W_left" edges="W_in N_out"/>
+
+    <flow id="cars_N" type="car" route="N_straight" begin="0" end="420" period="13" departLane="best"/>
+    <flow id="cars_E" type="car" route="E_straight" begin="3" end="420" period="14" departLane="best"/>
+    <flow id="cars_S" type="car" route="S_straight" begin="6" end="420" period="13" departLane="best"/>
+    <flow id="cars_W" type="car" route="W_straight" begin="9" end="420" period="15" departLane="best"/>
+    <flow id="left_N" type="car" route="N_left" begin="10" end="420" period="36" departLane="best"/>
+    <flow id="left_E" type="car" route="E_left" begin="13" end="420" period="36" departLane="best"/>
+    <flow id="left_S" type="car" route="S_left" begin="16" end="420" period="36" departLane="best"/>
+    <flow id="left_W" type="car" route="W_left" begin="19" end="420" period="36" departLane="best"/>
+    <flow id="right_N" type="car" route="N_right" begin="21" end="420" period="43" departLane="best"/>
+    <flow id="right_E" type="car" route="E_right" begin="24" end="420" period="43" departLane="best"/>
+    <flow id="right_S" type="car" route="S_right" begin="27" end="420" period="43" departLane="best"/>
+    <flow id="right_W" type="car" route="W_right" begin="30" end="420" period="43" departLane="best"/>
+    <flow id="buses_N" type="bus" route="N_straight" begin="33" end="420" period="90" departLane="best"/>
+    <flow id="buses_E" type="bus" route="E_right" begin="38" end="420" period="90" departLane="best"/>
+    <flow id="trucks_S" type="truck" route="S_left" begin="44" end="420" period="78" departLane="best"/>
+    <flow id="trucks_W" type="truck" route="W_straight" begin="52" end="420" period="82" departLane="best"/>
+    <vehicle id="ambulance_0" type="ambulance" route="W_straight" depart="120" departLane="best"/>
+</routes>

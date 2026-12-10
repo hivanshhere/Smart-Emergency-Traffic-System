@@ -13,4 +13,5 @@ __pycache__/
 /ai-engine/datasets/*
 /ai-engine/samples/*
 /ai-engine/outputs/*
+/simulation/results/
 !.gitkeep
