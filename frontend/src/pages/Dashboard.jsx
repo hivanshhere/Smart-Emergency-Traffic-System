@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import MetricCard from '../components/MetricCard.jsx';
 import TrackingResults from '../components/TrackingResults.jsx';
+import SimulationDashboard from './SimulationDashboard.jsx';
 import {
   getAiHealth, getHealth, getLatestTraffic, getValidation, getVideoJob, getVideoResult, startVideoJob,
 } from '../services/trafficApi.js';
@@ -10,6 +11,7 @@ const densityLabels = { low: 'Low', medium: 'Medium', high: 'High' };
 const buttonStyle = 'rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:opacity-60';
 
 export default function Dashboard() {
+  const [view, setView] = useState('video');
   const [check, setCheck] = useState(0);
   const [connection, setConnection] = useState(null);
   const [file, setFile] = useState(null);
@@ -114,7 +116,16 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
+      <nav aria-label="Monitor views" className="mx-auto flex max-w-6xl gap-2 px-5 pt-5 sm:px-8">
+        {[['video', 'Video monitoring'], ['sumo', 'SUMO Simulation']].map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold ${view === id ? 'bg-emerald-900 text-white' : 'text-slate-700 hover:bg-slate-200'}`}>
+            {label}
+          </button>
+        ))}
+      </nav>
+      {view === 'sumo' && <SimulationDashboard />}
+      <main hidden={view !== 'video'} className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">Traffic overview</h1>

@@ -1,0 +1,139 @@
+import { randomUUID } from 'node:crypto';
+import { createSimulationWorker, readMessages } from './simulationWorker.js';
+
+export class SimulationError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const modes = new Set(['fixed_time', 'emergency_priority']);
+const activeStates = new Set(['starting', 'running', 'stopping']);
+
+export function createSimulationService({
+  worker = createSimulationWorker(), startupMs = 30_000, heartbeatMs = 15_000, stopMs = 12_000,
+} = {}) {
+  let job;
+  let starting = false;
+  let checking;
+  let shuttingDown = false;
+
+  function status() {
+    if (!job) return { jobId: null, status: 'idle', time_s: null };
+    const { jobId, mode, seed, gui, startedAt, error, updatedAt, status: state, snapshot } = job;
+    return { jobId, mode, seed, gui, startedAt, error, updatedAt, status: state, time_s: snapshot?.time_s ?? null };
+  }
+
+  async function health() {
+    checking ??= worker.check().finally(() => { checking = undefined; });
+    return { ...await checking, simulation: status() };
+  }
+
+  function requestStop(current, failure) {
+    if (failure) current.error = failure;
+    clearTimeout(current.timer);
+    if (current.status === 'stopping') return;
+    current.status = 'stopping';
+    current.child.stdin.end('{"command":"stop"}\n');
+  }
+
+  function watchdog(current, ms, message) {
+    clearTimeout(current.timer);
+    current.timer = setTimeout(() => requestStop(current, message), ms);
+    current.timer.unref();
+  }
+
+  async function start(body) {
+    if (!body || Object.keys(body).some((key) => !['mode', 'seed', 'gui'].includes(key))
+      || !modes.has(body.mode) || !Number.isInteger(body.seed) || body.seed < 0 || body.seed > 2147483647
+      || typeof body.gui !== 'boolean') {
+      throw new SimulationError(400, 'Provide a supported mode, an integer seed from 0 to 2147483647, and a boolean gui.');
+    }
+    if (shuttingDown) throw new SimulationError(503, 'The simulation service is shutting down.');
+    if (starting || activeStates.has(job?.status)) throw new SimulationError(409, 'A simulation is already active.');
+    starting = true;
+    try {
+      const available = await health();
+      if (shuttingDown || !available.ready || (body.gui && !available.gui)) {
+        throw new SimulationError(503, 'The requested local SUMO mode is unavailable.');
+      }
+      const current = {
+        ...body, jobId: randomUUID(), startedAt: new Date().toISOString(), status: 'starting',
+        snapshot: null, result: null, error: null, updatedAt: null,
+      };
+      const child = worker.start(current);
+      current.child = child;
+      current.closed = new Promise((resolve) => {
+        child.once('close', (code) => {
+          clearTimeout(current.timer);
+          if (code === 0 && !current.error && ['completed', 'stopped'].includes(current.result?.status)) {
+            current.status = current.result.status;
+          } else {
+            current.status = 'failed';
+            current.error ??= 'The simulation worker exited before reporting a successful finish.';
+          }
+          resolve();
+        });
+      });
+      child.once('error', () => { current.error ??= 'The simulation worker could not start.'; });
+      readMessages(child.stdout, ({ type, data }) => {
+        if (data?.job_id !== current.jobId) return;
+        if (type === 'state' && data.mode === current.mode && data.seed === current.seed
+          && Number.isFinite(data.time_s) && data.time_s >= (current.snapshot?.time_s ?? 0)
+          && typeof data.ambulance?.junction_status === 'string'
+          && typeof data.signal?.phase_name === 'string' && data.signal.approaches && data.priority
+          && data.geometry?.bounds?.length === 4 && Array.isArray(data.geometry.lanes) && Array.isArray(data.geometry.junction)
+          && Array.isArray(data.events)) {
+          current.snapshot = data;
+          current.updatedAt = Date.now();
+          if (current.status !== 'stopping') {
+            current.status = 'running';
+            watchdog(current, heartbeatMs, 'The simulation stopped sending updates. A graceful stop was requested.');
+          }
+        } else if (type === 'result' && Number.isFinite(data.simulation_time_s)) {
+          current.result = data;
+          if (current.child.stdin.writable) current.child.stdin.end();
+        } else if (type === 'failure') {
+          current.error ??= 'The local simulation could not complete.';
+        }
+      });
+      job = current;
+      watchdog(current, startupMs, 'The simulation did not start in time. A graceful stop was requested.');
+      return status();
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function stop(jobId) {
+    const current = job;
+    if (typeof jobId !== 'string' || current?.jobId !== jobId) {
+      throw new SimulationError(409, 'That simulation is no longer the current job.');
+    }
+    if (!activeStates.has(current.status)) return status();
+    requestStop(current);
+    let timer;
+    try {
+      await Promise.race([current.closed, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new SimulationError(504, 'Stop was requested. Still waiting for SUMO to close.')), stopMs);
+      })]);
+      return status();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    health, start, status, stop,
+    state: () => ({ ...status(), snapshot: job?.snapshot ?? null }),
+    results: () => ({ ...status(), result: job && !activeStates.has(job.status) ? job.result : null }),
+    async shutdown() {
+      shuttingDown = true;
+      if (activeStates.has(job?.status)) {
+        requestStop(job);
+        await job.closed;
+      }
+    },
+  };
+}
