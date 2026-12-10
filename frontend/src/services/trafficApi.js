@@ -1,4 +1,4 @@
-async function requestJson(path, signal, options = {}, timeout = 5000) {
+export async function requestJson(path, signal, options = {}, timeout = 5000) {
   const response = await fetch(path, {
     ...options,
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
