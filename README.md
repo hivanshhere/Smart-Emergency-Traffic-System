@@ -4,6 +4,8 @@ A final-year B.Tech Computer Science and Engineering project that uses computer 
 
 **Prototype status.** The local CLI and Express API process recorded traffic video with YOLO26n. With ByteTrack available, the React dashboard also shows distinct track IDs and directional counting-line crossings alongside the peak-frame observations.
 
+The standalone SUMO baseline runs a four-way junction with a fixed-time signal and one simulated ambulance. Headless and SUMO-GUI runs completed with all 232 vehicles arriving. [Simulation run commands](simulation/README.md) · [Baseline verification](docs/simulation/fixed_time_baseline.md)
+
 ## Problem statement
 
 Congestion and traffic signal timing can delay emergency vehicles. Coordinating priority across intersections requires accounting for downstream queues, conflicting traffic movements, and simultaneous emergency requests. The project will use controlled simulation experiments to measure how the proposed policy affects emergency vehicle travel times and delays for other road users.
@@ -56,7 +58,7 @@ Traffic-Control- System/
 |   |-- main.py, requirements.txt
 |   |-- src/                          # detection/, tracking/, counting/, traffic_analysis/
 |   `-- models/, datasets/, samples/, outputs/, tests/
-|-- simulation/                       # networks/, routes/, traffic_signals/, tests/
+|-- simulation/                       # networks/, routes/, config/, scripts/, tests/
 `-- docs/
     |-- system_inspection.md
     |-- architecture/
@@ -170,6 +172,7 @@ For a real-data check, the first three seconds of Roboflow Supervision's `vehicl
 
 ## Documentation
 
+- [Standalone SUMO simulation](simulation/README.md) · [Junction and signal design](docs/simulation/single_junction_design.md) · [Fixed-time baseline](docs/simulation/fixed_time_baseline.md)
 - [Vehicle tracking architecture](docs/architecture/vehicle_tracking.md)
 - [Tracking validation and performance](docs/testing/tracking_validation.md)
 - [Unique vehicle and crossing counts](docs/testing/unique_vehicle_counting.md)
@@ -202,4 +205,4 @@ Each stage advances after its results have been reviewed.
 
 ## Current boundaries
 
-The current implementation covers offline video processing and a loopback dashboard and API. Atlas connectivity, custom training, emergency vehicle detection, SUMO integration, and signal control are planned milestones.
+The current implementation covers offline video processing, a loopback dashboard and API, and a standalone SUMO fixed-time baseline. Dashboard-to-SUMO integration, emergency priority control, Atlas connectivity and custom emergency vehicle detection are planned milestones.
