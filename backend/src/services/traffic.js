@@ -221,7 +221,12 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
       const latestReport = entries.filter((entry) => entry.isFile() && /^report-[\w-]+\.json$/u.test(entry.name))
         .map((entry) => entry.name).sort().at(-1);
       if (!latestReport) return { status: 'awaiting_data' };
-      return JSON.parse(await readFile(join(validationDir, latestReport), 'utf8'));
+      const report = JSON.parse(await readFile(join(validationDir, latestReport), 'utf8'));
+      const stamp = /^report-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\d*Z-/.exec(latestReport);
+      if (!stamp || report.created_at) return report;
+      const [, year, month, day, hour, minute, second] = stamp;
+      const createdAt = `${year}-${month}-${day}T${hour}:${minute}:${second}Z`;
+      return Number.isFinite(Date.parse(createdAt)) ? { ...report, created_at: createdAt } : report;
     },
     status(id) {
       const { status, source, error } = findJob(id);
