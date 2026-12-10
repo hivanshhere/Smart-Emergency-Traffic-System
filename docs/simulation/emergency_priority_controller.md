@@ -1,0 +1,9 @@
+# Emergency priority controller
+
+The single-junction policy handles the predefined SUMO vehicle `ambulance_0` with type `ambulance`. The observation adapter reads the ID, type, route, route index, current road and lane, lane position, front-bumper coordinates, heading, speed and next controlled link from TraCI. The controller uses this observation interface so a future input source can supply compatible observations. The simulations use the existing demand and ordinary driving behaviour for both policies. [SUMO vehicle state reference](https://sumo.dlr.de/docs/TraCI/Vehicle_Value_Retrieval.html)
+
+A request is eligible when the next signal is `J0` and its distance is between 0 and **100 m** by default. The reported controlled link must agree with the vehicle's current inbound lane and route's inbound/outbound edge pair. The controller finds the existing protected phase serving that link. A given vehicle ID gets one request per run, including after a timeout. A mismatched link stops priority evaluation and records the reason.
+
+The ambulance's predefined movement is `W_in_0 → E_out_0`, link **10**. Its green phase also serves the two compatible turns on the west approach. The controller logs entry when TraCI observes the actual vehicle on an internal lane in the movement's verified lane chain. It confirms exit only after entry, on the expected outbound lane with the route index advanced and the front bumper at least one vehicle length down that lane. Loss of observations does not confirm exit. [Generated movement map](single_junction_design.md)
+
+The event output records the request, actual acknowledged priority green and elapsed request-to-green, junction entry and exit, passage, timeout or cancellation, and fixed-cycle recovery. See the [signal transition design](signal_transition_design.md) and [paired experiment method](experiment_methodology.md).
