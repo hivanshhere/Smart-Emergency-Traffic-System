@@ -4,10 +4,9 @@ import { ProcessingMetrics, phaseLabels } from '../components/TrafficAnalytics.j
 const accepted = '.mp4,.mov,.avi,.mkv,.webm';
 
 export default function VideoAnalysis({ analysis, ai, onTracking }) {
-  const { session, busy, canStart, select, start } = analysis;
+  const { session, line, setLine, busy, canStart, select, reset, start } = analysis;
   const { file, report, phase, error } = session;
-  const [orientation, setOrientation] = useState('horizontal');
-  const [position, setPosition] = useState('50');
+  const { orientation, position } = line;
   const [dragging, setDragging] = useState(false);
   const picker = useRef(null);
   const ready = ai?.status === 'ready';
@@ -16,13 +15,7 @@ export default function VideoAnalysis({ analysis, ai, onTracking }) {
 
   function submit(event) {
     event.preventDefault();
-    void start(tracking ? { orientation, position: Number(position) / 100 } : undefined);
-  }
-
-  function reset() {
-    select(null);
-    setOrientation('horizontal');
-    setPosition('50');
+    void start();
   }
 
   return (
@@ -50,11 +43,11 @@ export default function VideoAnalysis({ analysis, ai, onTracking }) {
               <span>{(file.size / (1024 * 1024)).toFixed(2)} MiB · {file.type || 'Video file'}</span></div>}
             {tracking && <fieldset className="line-fields" disabled={busy}>
               <legend>Counting line</legend>
-              <label>Orientation<select value={orientation} onChange={(e) => setOrientation(e.target.value)}>
+              <label>Orientation<select value={orientation} onChange={(e) => setLine({ ...line, orientation: e.target.value })}>
                 <option value="horizontal">Horizontal</option><option value="vertical">Vertical</option>
               </select></label>
               <label>Position (% from {orientation === 'horizontal' ? 'top' : 'left'})
-                <input type="number" min="1" max="99" step="1" required value={position} onChange={(e) => setPosition(e.target.value)} />
+                <input type="number" min="1" max="99" step="1" required value={position} onChange={(e) => setLine({ ...line, position: e.target.value })} />
               </label>
             </fieldset>}
             {ready && !tracking && <p className="support-text">Tracking unavailable. {ai.tracking?.error}</p>}
