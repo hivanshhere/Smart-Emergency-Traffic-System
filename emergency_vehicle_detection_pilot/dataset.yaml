@@ -1,0 +1,8 @@
+# Stage 2 class design. Dataset split paths are reserved until source clearance and manual review.
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: Ambulance
+  1: Fire Truck
+  2: Police Vehicle
