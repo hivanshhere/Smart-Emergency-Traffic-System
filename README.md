@@ -139,7 +139,7 @@ npm.cmd run dev
 
 Once both servers are running, open the [dashboard](http://127.0.0.1:5173). The API listens on port `3001` by default. [Check API health](http://127.0.0.1:3001/api/health)
 
-Choose a recorded video, configure the counting line, and select **Start AI processing**. The API accepts MP4, MOV, AVI, MKV and WebM files up to 100 MiB, subject to the installed OpenCV decoder. Completed tracking runs show IDs in the last processed frame, class-wise unique counts, recent crossings, and annotated video and CSV downloads. If ByteTrack is unavailable, the dashboard shows its status and offers detection-only processing.
+Open **Video Analysis**, choose a recorded video, configure the counting line, and select **Start analysis**. The API accepts MP4, MOV, AVI, MKV and WebM files up to 100 MiB, subject to the installed OpenCV decoder. **View vehicle analytics** opens IDs in the last processed frame, class-wise unique counts, recent crossings, and the tracking CSV downloads. The annotated video and detection CSVs are on Video Analysis. If ByteTrack is unavailable, the dashboard shows its status and offers detection-only processing.
 
 The backend uses the root `.venv` when present. For a different Python executable, set `AI_PYTHON` in `backend/.env`. To change the API port, set `PORT` in the backend's `.env` and update `TRAFFIC_API_TARGET` in the frontend's `.env`. Both directories include an `.env.example`.
 

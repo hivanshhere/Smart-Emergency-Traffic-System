@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, open, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, rmdir, stat, unlink } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -130,6 +130,11 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
           throw new Error('Missing job results');
         }
         const availableArtifacts = tracking ? { ...artifacts, ...trackingArtifacts } : artifacts;
+        const files = await Promise.all(Object.values(availableArtifacts).map(([filename]) =>
+          stat(join(job.runDir, filename)).catch(() => null)));
+        if (files.some((file) => !file?.isFile() || file.size === 0)) {
+          throw new TrafficError(500, 'The AI worker produced incomplete outputs.');
+        }
         const links = Object.fromEntries(Object.keys(availableArtifacts).map((name) => [
           name, `/api/traffic/jobs/${job.id}/artifacts/${name}`,
         ]));
@@ -146,8 +151,8 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
           ...(tracking && { tracking }),
           artifacts: links,
         };
-      } catch {
-        failure = 'The AI worker did not produce a readable result.';
+      } catch (error) {
+        failure = error instanceof TrafficError ? error.message : 'The AI worker did not produce a readable result.';
       }
     }
     await unlink(input).catch(() => {});
