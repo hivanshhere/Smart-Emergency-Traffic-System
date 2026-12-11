@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "path_base": "pilot workspace root",
+  "required_fields": [
+    "frame_id",
+    "video_id",
+    "video_filename",
+    "source_frame_index",
+    "source_timestamp_seconds",
+    "frame_filename",
+    "image_width_px",
+    "image_height_px",
+    "permission_status",
+    "intended_target_class_ids",
+    "content_state",
+    "annotation_status",
+    "split",
+    "label_filename",
+    "annotator",
+    "reviewer",
+    "hard_negative_tags",
+    "review_notes"
+  ],
+  "allowed_values": {
+    "permission_status": [
+      "VERIFIED",
+      "UNVERIFIED",
+      "RESTRICTED"
+    ],
+    "content_state": [
+      "unreviewed",
+      "positive",
+      "negative",
+      "uncertain"
+    ],
+    "annotation_status": [
+      "pending",
+      "annotated",
+      "reviewed",
+      "needs_review"
+    ],
+    "split": [
+      null,
+      "train",
+      "val",
+      "test"
+    ],
+    "intended_target_class_ids": [
+      0,
+      1,
+      2
+    ]
+  },
+  "constraints": [
+    "An admitted image requires VERIFIED rights for the intended use and a matching source or verified segment ID.",
+    "Reviewed positive frames contain one or more compliant emergency vehicle boxes. Reviewed negative frames use an explicitly empty label file.",
+    "Unreviewed, pending and uncertain frames remain outside training, validation and test export.",
+    "All frames from one original source group remain in the same split."
+  ],
+  "frames": []
+}
