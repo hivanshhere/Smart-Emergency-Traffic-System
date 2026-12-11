@@ -1,0 +1,21 @@
+# YOLOv8 and YOLO26n architecture assessment
+
+The approved September 2026 `Major-Synopsis.docx` sections 3.2, 4.2 and 5.2 name **YOLOv8** as the planned emergency detector. The existing working application uses **YOLO26n** for generic vehicle detection. The pilot uses the three synopsis classes, and the image/label format is usable by either model family.
+
+| Consideration | YOLOv8 as stated in the synopsis | Continue with YOLO26n |
+| --- | --- | --- |
+| Local availability | Installed Ultralytics 8.4.220 includes the YOLOv8 architecture YAML. No local YOLOv8 checkpoint was found in the project. Approved pretrained weights would be needed for a comparable fine-tune. | Local `ai-engine/models/yolo26n.pt` exists and loaded on this environment. Its SHA-256 is `9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef`. |
+| Class support | Packaged model YAML declares 80 default classes. A custom head and training on the three emergency labels are needed. The architecture file supplies no pretrained weights. | Loaded checkpoint reports 80 generic classes. Production uses IDs 2, 3, 5 and 7 for car, motorcycle, bus and truck. Ambulance, Fire Truck and Police Vehicle are absent as dedicated classes. Custom training is needed. |
+| Training API | The package contains YOLOv8 detection architecture and the common detection trainer. A local YOLOv8 pretrained run remains unverified in this environment. | The loaded model resolved to Ultralytics `DetectionTrainer`. Inspection found that the trainer uses dataset class count and loads compatible weights. No emergency training was run. |
+| Hardware and performance | Same CPU-only PyTorch constraint. No measured local YOLOv8 inference or training time is available. | The prior stage verified CPU inference on the generic baseline. The loaded checkpoint reports `end2end=False`; the packaged YOLO26 YAML has a separate default. The baseline speed and model mode do not establish custom-model performance. |
+| Practical and documentation effect | Follows the approved synopsis. Use a separate checkpoint for the emergency experiment and keep the production detector on its existing weights. | Reuses the locally verified checkpoint for a future independent emergency experiment. A YOLO26n selection for the final detector should be recorded as a reviewed architecture deviation with justification and the exact weights and package versions. |
+
+**Recommendation for review.** Use a lightweight **YOLOv8n** checkpoint as the planned emergency baseline once approved pretrained weights and a verified dataset are available. This keeps the emergency experiment aligned with the synopsis. Keep **YOLO26n** as the existing generic traffic baseline. If the team later approves a comparison, evaluate both on identical source splits and matched image sizes, compute settings, CPU inference tests and per-class results. Record any decision to use YOLO26n for the final detector in the project documentation. No architecture decision is implemented at this stage.
+
+### Local feasibility
+
+Python 3.14.3, Ultralytics 8.4.220 and PyTorch 2.15.0+cpu are installed. The runtime has no CUDA build and reports CUDA unavailable. The AMD Ryzen 7 5825U has 8 physical cores and 16 logical processors. The system exposes 15.34 GiB RAM and the project drive had about 238 GiB free during inspection. A later small CPU smoke run could check the prepared data and training configuration. An approved CUDA-capable lab environment would make repeated training experiments more practical. [Stage 1 checkpoint inspection](dataset_readiness_assessment.md) · [Current model decision record](../decisions/model_selection.md)
+
+### Relationship to the full synopsis
+
+A future detector can provide emergency category, confidence and frame evidence. A later decision module must determine priority eligibility with reliable temporal confirmation or an authorized registered convoy event. A destination request supplies routing information only. The OSM/OSRM route, signalized intersections, traffic condition analysis, coordinated SUMO priority and recovery, authorized convoy pre-alert and MongoDB storage are separate work. The existing single-junction SUMO exercise tests one intersection. The synopsis calls for coordination across multiple intersections.
