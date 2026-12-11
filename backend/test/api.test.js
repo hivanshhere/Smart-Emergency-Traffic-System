@@ -45,7 +45,13 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
       const runDir = join(directory, 'run-test');
       await mkdir(runDir);
       await writeFile(join(runDir, 'preview.jpg'), 'test preview');
-      if (line) await writeFile(join(runDir, 'crossings.csv'), 'track_id,direction\n1,left\n');
+      await writeFile(join(runDir, 'annotated.mp4'), 'test video');
+      await writeFile(join(runDir, 'frames.csv'), 'test frames');
+      await writeFile(join(runDir, 'detections.csv'), 'test detections');
+      if (line) {
+        await writeFile(join(runDir, 'crossings.csv'), 'track_id,direction\n1,left\n');
+        if (line.position !== 0.25) await writeFile(join(runDir, 'tracks.csv'), 'test tracks');
+      }
       await writeFile(join(runDir, 'run.json'), JSON.stringify({
         observation, frames_processed: 1, frames_read: 1, density_thresholds: { low_max: 5, medium_max: 15 },
         ...(line && { tracking: { line, unique_count: 1, crossing_count: 1 } }),
@@ -133,4 +139,19 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
   const crossings = await fetch(`${baseUrl}${trackedResult.artifacts.crossings}`);
   assert.equal(crossings.status, 200);
   assert.equal(await crossings.text(), 'track_id,direction\n1,left\n');
+
+  const partial = await upload('Incomplete output.mp4', validHeader, 'video/mp4', {
+    'X-Counting-Line-Orientation': 'vertical', 'X-Counting-Line-Position': '0.25',
+  });
+  assert.equal(partial.status, 202);
+  const partialUrl = `${baseUrl}${partial.headers.get('Location')}`;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    status = await fetch(partialUrl).then((reply) => reply.json());
+    if (status.status !== 'processing') break;
+    await delay(20);
+  }
+  assert.equal(status.status, 'failed');
+  assert.match(status.error, /incomplete.*outputs/i);
+  assert.equal((await fetch(`${partialUrl}/results`)).status, 409);
+  assert.deepEqual(await fetch(`${trafficUrl}/latest`).then((reply) => reply.json()), trackedResult);
 });

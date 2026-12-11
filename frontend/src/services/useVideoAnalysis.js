@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getVideoJob, getVideoResult, startVideoJob } from './trafficApi.js';
 
 const empty = { file: null, jobId: null, phase: 'idle', report: null, error: '' };
+const defaultLine = { orientation: 'horizontal', position: '50' };
 
 function waitForPoll(signal) {
   return new Promise((resolve) => {
@@ -24,6 +25,7 @@ function validVideo(file) {
 
 export function useVideoAnalysis(ai) {
   const [session, setSession] = useState(empty);
+  const [line, setLine] = useState(defaultLine);
   const current = useRef(null);
   useEffect(() => () => current.current?.abort(), []);
 
@@ -37,7 +39,12 @@ export function useVideoAnalysis(ai) {
     setSession({ ...empty, file });
   }
 
-  async function start(line) {
+  function reset() {
+    select(null);
+    setLine(defaultLine);
+  }
+
+  async function start() {
     const { file } = session;
     if (!validVideo(file) || current.current || ai?.status !== 'ready') return;
     if (file.size > ai.maxUploadBytes) {
@@ -49,7 +56,10 @@ export function useVideoAnalysis(ai) {
     current.current = controller;
     setSession({ ...empty, file, phase: 'uploading' });
     try {
-      const { id } = await startVideoJob(file, signal, line);
+      const countingLine = ai.tracking?.status === 'ready'
+        ? { orientation: line.orientation, position: Number(line.position) / 100 }
+        : undefined;
+      const { id } = await startVideoJob(file, signal, countingLine);
       if (signal.aborted) return;
       if (!id) throw new Error('The local API did not return a video job ID.');
       setSession({ ...empty, file, jobId: id, phase: 'processing' });
@@ -78,5 +88,5 @@ export function useVideoAnalysis(ai) {
   }
 
   const busy = ['uploading', 'processing'].includes(session.phase);
-  return { session, select, start, canStart: ai?.status === 'ready' && validVideo(session.file), busy };
+  return { session, line, setLine, select, reset, start, canStart: ai?.status === 'ready' && validVideo(session.file), busy };
 }
