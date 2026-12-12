@@ -153,6 +153,8 @@ export default function SimulationDashboard({ onStatus }) {
           {stale && active && <span className="font-semibold text-amber-800">Live update stale · retrying</span>}
         </div>
         {(error || session.error) && <p className="inline-error mt-3" role="alert">{error || session.error}</p>}
+        {session.persistence?.status === 'failed' && <p className="inline-error mt-3" role="alert">{session.persistence.error}</p>}
+        {session.persistence?.status === 'saved' && <p className="support-text mt-3">Run record saved to MongoDB.</p>}
       </section>
       {session.snapshot && <SimulationState snapshot={session.snapshot} />}
       {result && <section className="surface panel" aria-label="Simulation results">

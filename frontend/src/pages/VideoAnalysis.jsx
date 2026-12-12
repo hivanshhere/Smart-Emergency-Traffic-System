@@ -5,7 +5,7 @@ const accepted = '.mp4,.mov,.avi,.mkv,.webm';
 
 export default function VideoAnalysis({ analysis, ai, onTracking }) {
   const { session, line, setLine, busy, canStart, select, reset, start } = analysis;
-  const { file, report, phase, error } = session;
+  const { file, report, phase, error, persistence } = session;
   const { orientation, position } = line;
   const [dragging, setDragging] = useState(false);
   const picker = useRef(null);
@@ -56,6 +56,8 @@ export default function VideoAnalysis({ analysis, ai, onTracking }) {
               {busy ? phaseLabels[phase] + '…' : ready && !tracking ? 'Run detection only' : 'Start analysis'}
             </button>
             {error && <p className="inline-error" role="alert">{error}</p>}
+            {persistence?.status === 'failed' && <p className="inline-error" role="alert">{persistence.error}</p>}
+            {persistence?.status === 'saved' && !busy && <p className="support-text">Job record saved to MongoDB.</p>}
           </form>
         </section>
         <section className="surface panel output-panel">

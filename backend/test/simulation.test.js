@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../src/app.js';
+import { createRunHistory } from '../src/services/runHistory.js';
 import { createSimulationService } from '../src/services/simulation.js';
 
 const settings = { mode: 'fixed_time', seed: 42, gui: false };
@@ -34,8 +35,12 @@ async function waitFor(check) {
 
 test('simulation routes validate requests and expose live state and a graceful stop', async (t) => {
   const { worker, launched } = fixture();
+  const started = [];
   const saved = [];
-  const history = { enabled: true, async record(run) { saved.push(structuredClone(run)); } };
+  const history = {
+    async begin(run) { started.push(structuredClone(run)); },
+    async record(run) { saved.push(structuredClone(run)); },
+  };
   const service = createSimulationService({ worker, history });
   const server = createApp(undefined, service).listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -53,6 +58,8 @@ test('simulation routes validate requests and expose live state and a graceful s
   assert.equal(start.status, 202);
   const { jobId, status } = await start.json();
   assert.equal(status, 'starting');
+  assert.equal(started[0].id, jobId);
+  assert.deepEqual(started[0].configuration, settings);
   assert.equal((await post('/start', settings)).status, 409);
   assert.equal((await post('/stop', { jobId: 'previous' })).status, 409);
   const { child, send } = launched[0];
@@ -77,6 +84,7 @@ test('simulation routes validate requests and expose live state and a graceful s
   assert.equal(saved[0].id, jobId);
   assert.equal(saved[0].kind, 'simulation');
   assert.equal(saved[0].status, 'stopped');
+  assert.equal((await get('/status')).persistence.status, 'saved');
   assert.equal(saved[0].data.snapshot.time_s, 12);
   assert.equal(saved[0].data.result.vehicles_arrived, 0);
 });
@@ -109,4 +117,34 @@ test('exit without a terminal report fails and a subsequent run clears old state
   send('result', { status: 'completed', simulation_time_s: 768 });
   child.emit('close', 0);
   assert.equal(service.results().status, 'completed');
+});
+
+test('an unavailable database rejects new simulations before launching SUMO', async () => {
+  const { worker, launched } = fixture();
+  const service = createSimulationService({ worker, history: createRunHistory({ uri: '' }) });
+  await assert.rejects(service.start(settings), { status: 503 });
+  assert.equal(launched.length, 0);
+  assert.equal(service.status().status, 'idle');
+});
+
+test('an unconfirmed save remains visible independently of the SUMO result', async () => {
+  const { worker, launched } = fixture();
+  const writes = [];
+  const history = {
+    async begin() {},
+    async record(run) {
+      writes.push(run);
+      if (run.status === 'completed') throw new Error('Database not available');
+    },
+  };
+  const service = createSimulationService({ worker, history });
+  const { jobId } = await service.start(settings);
+  const { send, child } = launched[0];
+  send('result', { status: 'completed', simulation_time_s: 768 });
+  child.emit('close', 0);
+  await waitFor(() => service.status().status === 'completed');
+  assert.equal(service.status().persistence.status, 'failed');
+  assert.equal(service.results().result.status, 'completed');
+  assert.deepEqual(writes.map(({ id }) => id), [jobId, jobId, jobId]);
+  assert.deepEqual(writes.map(({ status }) => status), ['completed', 'completed', 'persistence_failed']);
 });

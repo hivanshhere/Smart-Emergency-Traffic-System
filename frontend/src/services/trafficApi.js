@@ -15,6 +15,10 @@ export function getHealth(signal) {
   return requestJson('/api/health', signal);
 }
 
+export function getHistoryHealth(signal) {
+  return requestJson('/api/history/health', signal, {}, 12_000);
+}
+
 export function getLatestTraffic(signal) {
   return requestJson('/api/traffic/latest', signal);
 }
