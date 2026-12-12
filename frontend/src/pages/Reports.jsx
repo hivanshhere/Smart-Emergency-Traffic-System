@@ -95,7 +95,7 @@ export default function Reports() {
   return (
     <div className="page-stack">
       <div className="page-heading"><div><h1>Model Evaluation &amp; Reports</h1>
-        <p>Historical validation and documented simulation experiments.</p></div>
+        <p>Archived validation and simulation reports from project files. Live MongoDB records are in Run History.</p></div>
         <button className="control secondary" type="button" disabled={!report && !error} onClick={() => {
           setReport(null); setError(''); setReload((value) => value + 1);
         }}>Load latest validation</button></div>

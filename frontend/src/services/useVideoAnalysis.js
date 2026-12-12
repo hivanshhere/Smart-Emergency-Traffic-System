@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getVideoJob, getVideoResult, startVideoJob } from './trafficApi.js';
 
-const empty = { file: null, jobId: null, phase: 'idle', report: null, error: '' };
+const empty = { file: null, jobId: null, phase: 'idle', report: null, error: '', persistence: null };
 const defaultLine = { orientation: 'horizontal', position: '50' };
 
 function waitForPoll(signal) {
@@ -67,12 +67,13 @@ export function useVideoAnalysis(ai) {
         const job = await getVideoJob(id, signal);
         if (signal.aborted) return;
         if (job.id !== id) throw new Error('The local API returned a different video job.');
+        if (job.persistence) setSession((previous) => ({ ...previous, persistence: job.persistence }));
         if (job.status === 'failed') throw new Error(job.error || 'Video processing failed.');
         if (job.status === 'completed') {
           const report = await getVideoResult(id, signal);
           if (signal.aborted) return;
           if (report.jobId !== id) throw new Error('The result did not match this video job.');
-          setSession({ ...empty, file, jobId: id, report, phase: 'completed' });
+          setSession({ ...empty, file, jobId: id, report, phase: 'completed', persistence: job.persistence });
           return;
         }
         await waitForPoll(signal);

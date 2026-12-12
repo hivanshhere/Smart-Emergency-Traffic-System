@@ -3,7 +3,7 @@ import { ClassChart, TrafficMetrics, VehicleAnalytics, phaseLabels } from '../co
 import SimulationDashboard from './SimulationDashboard.jsx';
 import VideoAnalysis from './VideoAnalysis.jsx';
 import { simulationStatus } from '../services/simulationApi.js';
-import { getAiHealth, getHealth } from '../services/trafficApi.js';
+import { getAiHealth, getHealth, getHistoryHealth } from '../services/trafficApi.js';
 import { useVideoAnalysis } from '../services/useVideoAnalysis.js';
 
 const Reports = lazy(() => import('./Reports.jsx'));
@@ -102,6 +102,7 @@ export default function Dashboard() {
   const [refresh, setRefresh] = useState(0);
   const [api, setApi] = useState(null);
   const [ai, setAi] = useState(null);
+  const [database, setDatabase] = useState(null);
   const [sim, setSim] = useState(null);
   const [openedReports, setOpenedReports] = useState(false);
   const analysis = useVideoAnalysis(ai);
@@ -119,6 +120,8 @@ export default function Dashboard() {
     const { signal } = controller;
     getHealth(signal).then((result) => { if (!signal.aborted) setApi(result.status === 'ok'); })
       .catch(() => { if (!signal.aborted) setApi(false); });
+    getHistoryHealth(signal).then(({ status }) => { if (!signal.aborted) setDatabase(status); })
+      .catch(() => { if (!signal.aborted) setDatabase('unavailable'); });
     getAiHealth(signal).then((result) => { if (!signal.aborted) setAi(result); })
       .catch((failure) => { if (!signal.aborted) setAi({ status: 'unavailable', error: failure.message }); });
     simulationStatus(signal).then((result) => { if (!signal.aborted) setSim(result); })
@@ -160,8 +163,12 @@ export default function Dashboard() {
             <span className={`tag ${api === true ? 'good' : api === false ? 'bad' : 'neutral'}`} role="status">
               <i />{api === null ? 'Checking API' : api ? 'API online' : 'API offline'}
             </span>
+            <button type="button" className={`tag ${database === 'ready' ? 'good' : database ? 'bad' : 'neutral'}`}
+              onClick={() => navigate('history')}>
+              MongoDB · {database === null ? 'checking' : database === 'ready' ? 'ready' : database === 'disabled' ? 'not configured' : 'unavailable'}
+            </button>
             {sim && <button className={`tag sim-tag ${simActive ? 'good' : 'neutral'}`} onClick={() => navigate('sumo')} type="button">SUMO · {sim.status}</button>}
-            <button type="button" className="control secondary header-refresh" aria-label="Refresh service status" onClick={() => { setApi(null); setRefresh((v) => v + 1); }}>↻ <span>Refresh</span></button>
+            <button type="button" className="control secondary header-refresh" aria-label="Refresh service status" onClick={() => { setApi(null); setDatabase(null); setRefresh((v) => v + 1); }}>↻ <span>Refresh</span></button>
           </div>
         </header>
         <main className="workspace-content">
