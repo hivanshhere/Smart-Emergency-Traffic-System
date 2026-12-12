@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../src/app.js';
+import { createRunHistory } from '../src/services/runHistory.js';
 import { createTrafficService, MAX_UPLOAD_BYTES } from '../src/services/traffic.js';
 
 async function startServer(context, app) {
@@ -31,9 +32,24 @@ test('local REST API', async (context) => {
   });
 });
 
+test('MongoDB history shows disabled without blocking the API', async (context) => {
+  const history = createRunHistory({ uri: '' });
+  const baseUrl = await startServer(context, createApp(undefined, undefined, history));
+  assert.deepEqual(await fetch(baseUrl + '/api/history/health').then((reply) => reply.json()), { status: 'disabled' });
+  assert.equal((await fetch(baseUrl + '/api/history/runs')).status, 503);
+  assert.equal((await fetch(baseUrl + '/api/health')).status, 200);
+});
+
 test('video jobs validate uploads and expose the observation and fixed artifacts', async (context) => {
   const outputDir = await mkdtemp(join(tmpdir(), 'traffic-api-test-'));
   const gate = Promise.withResolvers();
+  const saved = new Map();
+  const history = {
+    enabled: true,
+    async record({ id, ...run }) { saved.set(id, structuredClone({ _id: id, ...run })); },
+    async list() { return [...saved.values()]; },
+    async find(id) { return saved.get(id) ?? null; },
+  };
   const observation = {
     frame_index: 0, timestamp_sec: 0, visible_count: 1,
     counts: { car: 1, motorcycle: 0, bus: 0, truck: 0 }, density: 'low',
@@ -71,7 +87,7 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
     await rmdir(outputDir).catch(() => {});
   });
 
-  const baseUrl = await startServer(context, createApp(createTrafficService({ worker, outputDir })));
+  const baseUrl = await startServer(context, createApp(createTrafficService({ worker, outputDir, history }), undefined, history));
   const trafficUrl = `${baseUrl}/api/traffic`;
   const validHeader = Buffer.from('00000014667479706d703432', 'hex');
   const upload = (name, body = validHeader, type = 'video/mp4', lineHeaders = {}) => fetch(`${trafficUrl}/jobs`, {
@@ -154,4 +170,15 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
   assert.match(status.error, /incomplete.*outputs/i);
   assert.equal((await fetch(`${partialUrl}/results`)).status, 409);
   assert.deepEqual(await fetch(`${trafficUrl}/latest`).then((reply) => reply.json()), trackedResult);
+  assert.equal(saved.size, 2);
+
+  // A fresh service has no in-memory video jobs. Metadata and artifact links use the saved record.
+  const restarted = await startServer(context, createApp(createTrafficService({ worker, outputDir, history }), undefined, history));
+  const archived = await fetch(`${restarted}/api/history/runs/${trackedResult.jobId}`).then((reply) => reply.json());
+  assert.deepEqual(archived.data, trackedResult);
+  assert.equal(archived.artifactDir, undefined);
+  assert.equal((await fetch(`${restarted}/api/history/runs`).then((reply) => reply.json())).runs.length, 2);
+  assert.equal(await fetch(restarted + archived.data.artifacts.crossings).then((reply) => reply.text()), 'track_id,direction\n1,left\n');
+  saved.get(trackedResult.jobId).artifactDir = '..';
+  assert.equal((await fetch(restarted + archived.data.artifacts.crossings)).status, 404);
 });
