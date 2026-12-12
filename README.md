@@ -34,7 +34,7 @@ The evaluation plan distinguishes three modes. Recorded video measures detection
 | --- | --- | --- |
 | Frontend | React.js, Vite, JavaScript, Tailwind CSS | Local upload, job status, counts and annotated preview |
 | Backend | Node.js, Express.js | Local REST API, upload validation and Python job lifecycle |
-| Database | MongoDB Atlas, Mongoose | Future run history, traffic summaries, emergency events and decisions |
+| Database | MongoDB Atlas or MongoDB Community, official Node.js driver | Persistent video jobs, vehicle tracks, crossing events and SUMO runs |
 | AI | Python, Ultralytics YOLO26n, OpenCV, PyTorch | Offline video decoding, detection and frame metrics |
 | Simulation | SUMO, TraCI | Road network, traffic movement, signal control and evaluation |
 | Development | Git, GitHub, VS Code | Future version control, collaboration, editing |
@@ -154,7 +154,28 @@ The backend uses the root `.venv` when present. For a different Python executabl
 | `GET /api/traffic/latest` | Most recent successful result since the API started, or `awaiting_data` |
 | `GET /api/traffic/validation` | Most recent local ground-truth comparison report, or `awaiting_data` |
 
-The loopback API runs one job at a time with a 30-minute worker timeout. It removes the temporary input when the job ends. Exports remain under `ai-engine/outputs/jobs/` and job URLs are valid until the backend restarts.
+The loopback API runs one video job at a time with a 30-minute worker timeout. It removes the temporary input when the job ends. Exports remain under `ai-engine/outputs/jobs/`. With MongoDB configured, saved video job URLs can be opened after a backend restart while their local files remain available.
+
+### MongoDB storage and Run History
+
+In Atlas, create or choose a database user with read/write access to `smart_traffic`. Add the backend machine's IP address to the Atlas access list. Use the Drivers connection string in the local, Git-ignored `backend/.env`. Keep the password in that file and URL-encode reserved characters in the username or password when needed.
+
+```dotenv
+MONGODB_URI="mongodb+srv://<database-user>:<password>@<cluster-host>/?retryWrites=true&w=majority"
+MONGODB_DB=smart_traffic
+```
+
+Restart the backend and open **Run History**. The page checks MongoDB, then loads up to 50 recent video jobs and SUMO runs, including failed jobs and their recorded errors. Starting a new run requires MongoDB to acknowledge its initial record. If the final write fails, the current session reports the save failure. Video and CSV artifacts remain on disk. Earlier project reports are available under **Model Evaluation & Reports**.
+
+See the [MongoDB persistence audit](docs/architecture/mongodb_persistence.md) for the collections, actual records and the Compass walkthrough.
+
+The local APIs are `GET /api/history/health`, `GET /api/history/runs`, and `GET /api/history/runs/:id`. The live Video Analysis and SUMO pages continue to work when history is unavailable. [Atlas connection setup](https://www.mongodb.com/docs/atlas/driver-connection/)
+
+### SUMO Simulation dashboard
+
+Start the same backend and frontend and open **SUMO Simulation** in Smart Traffic Monitor. Choose fixed-time or emergency-priority mode, seed and Headless or SUMO-GUI, then select **Start Simulation**. The dashboard polls actual TraCI snapshots for ambulance position, per-approach signals and the timestamped priority timeline. **Stop Simulation** closes the owned SUMO session and saves a partial report. The backend uses the existing project Python environment by default, with `SIMULATION_PYTHON` available as a server-side override.
+
+The simulation endpoints are `GET /api/simulation/health`, `POST /api/simulation/start`, `GET /api/simulation/status`, `GET /api/simulation/state`, `POST /api/simulation/stop` and `GET /api/simulation/results`. [REST inputs and statuses](docs/simulation/live_state_api.md) · [Mentor demo steps](docs/simulation/dashboard_demo_guide.md)
 
 ### SUMO Simulation dashboard
 

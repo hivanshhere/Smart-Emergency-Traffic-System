@@ -57,6 +57,7 @@ class LiveReporter:
         self.geometry = geometry()
         self.events = []
         self.priority_events_seen = 0
+        self.normal_signal_phase = None
         self.seen = False
         self.arrived = False
         self.entry_s = self.exit_s = None
@@ -86,6 +87,13 @@ class LiveReporter:
                 self.entry_s = controller.entry_s
             if controller.exit_s is not None:
                 self.exit_s = controller.exit_s
+        if not controller or controller.stage == Stage.NORMAL:
+            phase = (signal["phase_index"], signal["state"])
+            if phase != self.normal_signal_phase:
+                self.normal_signal_phase = phase
+                self.event(time_s, "fixed_phase_observed", phase_index=phase[0], signal_state=phase[1])
+        else:
+            self.normal_signal_phase = None
         if ambulance:
             if ambulance.next_signal and ambulance.next_signal[0] == JUNCTION:
                 movement = plan.movements.get(ambulance.next_signal[1])
@@ -187,12 +195,15 @@ def main():
         live = LiveReporter(args, emit)
         settings = PrioritySettings() if args.mode == "emergency_priority" else None
         with redirect_stdout(sys.stderr):
-            _, report = run_scenario(args, SIMULATION / "results" / "dashboard", settings, live=live)
+            folder, report = run_scenario(args, SIMULATION / "results" / "dashboard", settings, live=live)
         result = {key: report[key] for key in (
             "sumo_version", "status", "simulation_time_s", "vehicles_inserted", "vehicles_arrived", "vehicles_remaining",
             "ambulance", "normal_traffic", "collision_vehicle_events", "teleport_starts", "gui_view_ids",
         )}
-        emit("result", {**result, "job_id": args.job_id})
+        emit("result", {**result, "job_id": args.job_id, "artifact_dir": folder.name, "configuration": {
+            "scenario": report["scenario"], "max_time_s": args.max_time, "step_delay_ms": args.step_delay_ms,
+            "priority_settings": asdict(settings) if settings else None,
+        }})
         return 0 if report["status"] in ("completed", "stopped") else 1
     except Exception as error:
         print(f"SUMO live worker: {error}", file=sys.stderr)

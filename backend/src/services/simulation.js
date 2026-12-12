@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { beginRun } from './runHistory.js';
 import { createSimulationWorker, readMessages } from './simulationWorker.js';
 
 export class SimulationError extends Error {
@@ -12,7 +13,7 @@ const modes = new Set(['fixed_time', 'emergency_priority']);
 const activeStates = new Set(['starting', 'running', 'stopping']);
 
 export function createSimulationService({
-  worker = createSimulationWorker(), startupMs = 30_000, heartbeatMs = 15_000, stopMs = 12_000,
+  worker = createSimulationWorker(), startupMs = 30_000, heartbeatMs = 15_000, stopMs = 12_000, history,
 } = {}) {
   let job;
   let starting = false;
@@ -21,8 +22,9 @@ export function createSimulationService({
 
   function status() {
     if (!job) return { jobId: null, status: 'idle', time_s: null };
-    const { jobId, mode, seed, gui, startedAt, error, updatedAt, status: state, snapshot } = job;
-    return { jobId, mode, seed, gui, startedAt, error, updatedAt, status: state, time_s: snapshot?.time_s ?? null };
+    const { jobId, mode, seed, gui, startedAt, error, updatedAt, status: state, snapshot, persistence } = job;
+    return { jobId, mode, seed, gui, startedAt, error, updatedAt, status: state, time_s: snapshot?.time_s ?? null,
+      ...(persistence && { persistence }) };
   }
 
   async function health() {
@@ -62,17 +64,43 @@ export function createSimulationService({
         ...body, jobId: randomUUID(), startedAt: new Date().toISOString(), status: 'starting',
         snapshot: null, result: null, error: null, updatedAt: null,
       };
-      const child = worker.start(current);
+      const save = await beginRun(history, { id: current.jobId, kind: 'simulation', status: 'starting',
+        title: current.mode, startedAt: new Date(current.startedAt), configuration: body },
+      () => ({ status: current.status, events: current.snapshot?.events }));
+      if (save) current.persistence = { status: 'pending' };
+      const workerStart = performance.now();
+      let child;
+      try {
+        if (shuttingDown) throw new Error('Shutdown before launch');
+        child = worker.start(current);
+      } catch {
+        const error = 'The simulation worker could not start.';
+        if (save) await save({ status: 'failed', error });
+        throw new SimulationError(503, error);
+      }
       current.child = child;
       current.closed = new Promise((resolve) => {
-        child.once('close', (code) => {
+        child.once('close', async (code) => {
           clearTimeout(current.timer);
-          if (code === 0 && !current.error && ['completed', 'stopped'].includes(current.result?.status)) {
-            current.status = current.result.status;
-          } else {
-            current.status = 'failed';
+          const success = code === 0 && !current.error && ['completed', 'stopped'].includes(current.result?.status);
+          const status = success ? current.result.status : 'failed';
+          if (!success) {
             current.error ??= 'The simulation worker exited before reporting a successful finish.';
           }
+          if (save) {
+            const { artifact_dir: folder, configuration, ...result } = current.result ?? {};
+            const artifactDir = typeof folder === 'string' && /^(?:baseline|priority)-[a-z0-9_]+$/.test(folder)
+              ? folder : undefined;
+            current.persistence = await save({ status, error: current.error,
+              configuration: { ...body, ...configuration },
+              data: { result: current.result ? result : null, snapshot: current.snapshot,
+                performance: { workerWallTimeMs: performance.now() - workerStart } },
+              ...(artifactDir && { artifactDir, artifactMetadata: {
+                summary: 'summary.json', tripInfo: 'tripinfo.xml', vehicles: 'vehicles.csv',
+              } }),
+            });
+          }
+          current.status = status;
           resolve();
         });
       });

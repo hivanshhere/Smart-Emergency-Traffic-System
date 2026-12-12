@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../src/app.js';
+import { createRunHistory } from '../src/services/runHistory.js';
 import { createTrafficService, MAX_UPLOAD_BYTES } from '../src/services/traffic.js';
 
 async function startServer(context, app) {
@@ -31,9 +32,45 @@ test('local REST API', async (context) => {
   });
 });
 
+test('MongoDB history shows disabled without blocking the API', async (context) => {
+  const history = createRunHistory({ uri: '' });
+  const baseUrl = await startServer(context, createApp(undefined, undefined, history));
+  assert.deepEqual(await fetch(baseUrl + '/api/history/health').then((reply) => reply.json()), { status: 'disabled' });
+  assert.equal((await fetch(baseUrl + '/api/history/runs')).status, 503);
+  assert.equal((await fetch(baseUrl + '/api/health')).status, 200);
+});
+
+test('history reports invalid or unreachable database configuration without leaking it', async () => {
+  const configurations = [
+    ['mongodb+srv://<db_username>:<db_password>@example.invalid/', 'credentials_placeholder'],
+    ['http://example.invalid', 'invalid_uri'],
+    ['mongodb://127.0.0.1:1/?directConnection=true', 'connection_failed'],
+  ];
+  for (const [uri, reason] of configurations) {
+    const history = createRunHistory({ uri });
+    try {
+      assert.deepEqual(await history.health(), { status: 'unavailable', reason });
+      await assert.rejects(history.list(), { status: 503 });
+    } finally {
+      await history.close();
+    }
+  }
+});
+
 test('video jobs validate uploads and expose the observation and fixed artifacts', async (context) => {
   const outputDir = await mkdtemp(join(tmpdir(), 'traffic-api-test-'));
   const gate = Promise.withResolvers();
+  const saved = new Map();
+  const relations = new Map();
+  const history = {
+    async begin({ id, ...run }) { saved.set(id, structuredClone({ _id: id, ...run })); },
+    async record({ id, ...run }, related) {
+      saved.set(id, structuredClone({ ...saved.get(id), ...run }));
+      relations.set(id, related);
+    },
+    async list() { return [...saved.values()]; },
+    async find(id) { return saved.get(id) ?? null; },
+  };
   const observation = {
     frame_index: 0, timestamp_sec: 0, visible_count: 1,
     counts: { car: 1, motorcycle: 0, bus: 0, truck: 0 }, density: 'low',
@@ -47,10 +84,11 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
       await writeFile(join(runDir, 'preview.jpg'), 'test preview');
       await writeFile(join(runDir, 'annotated.mp4'), 'test video');
       await writeFile(join(runDir, 'frames.csv'), 'test frames');
-      await writeFile(join(runDir, 'detections.csv'), 'test detections');
+      const columns = 'frame_index,timestamp_sec,class,confidence,x1,y1,x2,y2';
+      await writeFile(join(runDir, 'detections.csv'), `${columns}\n0,0,car,0.8,1,2,3,4\n`);
       if (line) {
-        await writeFile(join(runDir, 'crossings.csv'), 'track_id,direction\n1,left\n');
-        if (line.position !== 0.25) await writeFile(join(runDir, 'tracks.csv'), 'test tracks');
+        await writeFile(join(runDir, 'crossings.csv'), 'track_id,vehicle_class,direction,frame_index,timestamp_sec\n1,car,left,0,0\n');
+        if (line.position !== 0.25) await writeFile(join(runDir, 'tracks.csv'), `${columns},track_id,direction\n0,0,car,0.8,1,2,3,4,1,left\n`);
       }
       await writeFile(join(runDir, 'run.json'), JSON.stringify({
         observation, frames_processed: 1, frames_read: 1, density_thresholds: { low_max: 5, medium_max: 15 },
@@ -71,7 +109,7 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
     await rmdir(outputDir).catch(() => {});
   });
 
-  const baseUrl = await startServer(context, createApp(createTrafficService({ worker, outputDir })));
+  const baseUrl = await startServer(context, createApp(createTrafficService({ worker, outputDir, history }), undefined, history));
   const trafficUrl = `${baseUrl}/api/traffic`;
   const validHeader = Buffer.from('00000014667479706d703432', 'hex');
   const upload = (name, body = validHeader, type = 'video/mp4', lineHeaders = {}) => fetch(`${trafficUrl}/jobs`, {
@@ -95,6 +133,7 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
   const job = await response.json();
   assert.equal(job.status, 'processing');
   assert.equal(job.source, 'Recorded traffic.mp4');
+  assert.equal(saved.get(job.id).status, 'processing');
   const jobUrl = `${baseUrl}${response.headers.get('Location')}`;
   assert.equal((await upload('another.mp4')).status, 409);
   assert.equal((await fetch(`${jobUrl}/results`)).status, 409);
@@ -108,8 +147,10 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
     await delay(20);
   }
   assert.equal(status.status, 'completed');
+  assert.equal(status.persistence.status, 'saved');
   const result = await fetch(`${jobUrl}/results`).then((reply) => reply.json());
   assert.deepEqual(result.observation, observation);
+  assert.equal(result.peakDetections[0].vehicleClass, 'car');
   assert.equal(result.source, job.source);
   assert.deepEqual(await fetch(`${trafficUrl}/latest`).then((reply) => reply.json()), result);
   const preview = await fetch(`${baseUrl}${result.artifacts.preview}`);
@@ -138,7 +179,10 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
   });
   const crossings = await fetch(`${baseUrl}${trackedResult.artifacts.crossings}`);
   assert.equal(crossings.status, 200);
-  assert.equal(await crossings.text(), 'track_id,direction\n1,left\n');
+  const crossingContent = 'track_id,vehicle_class,direction,frame_index,timestamp_sec\n1,car,left,0,0\n';
+  assert.equal(await crossings.text(), crossingContent);
+  assert.equal(relations.get(trackedResult.jobId).tracks[0].trackId, 1);
+  assert.equal(relations.get(trackedResult.jobId).crossings[0].direction, 'left');
 
   const partial = await upload('Incomplete output.mp4', validHeader, 'video/mp4', {
     'X-Counting-Line-Orientation': 'vertical', 'X-Counting-Line-Position': '0.25',
@@ -154,4 +198,16 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
   assert.match(status.error, /incomplete.*outputs/i);
   assert.equal((await fetch(`${partialUrl}/results`)).status, 409);
   assert.deepEqual(await fetch(`${trafficUrl}/latest`).then((reply) => reply.json()), trackedResult);
+  assert.equal(saved.size, 3);
+  assert.equal(saved.get(status.id).status, 'failed');
+
+  // A fresh service has no in-memory video jobs. Metadata and artifact links use the saved record.
+  const restarted = await startServer(context, createApp(createTrafficService({ worker, outputDir, history }), undefined, history));
+  const archived = await fetch(`${restarted}/api/history/runs/${trackedResult.jobId}`).then((reply) => reply.json());
+  assert.deepEqual(archived.data, trackedResult);
+  assert.equal(archived.artifactDir, undefined);
+  assert.equal((await fetch(`${restarted}/api/history/runs`).then((reply) => reply.json())).runs.length, 3);
+  assert.equal(await fetch(restarted + archived.data.artifacts.crossings).then((reply) => reply.text()), crossingContent);
+  saved.get(trackedResult.jobId).artifactDir = '..';
+  assert.equal((await fetch(restarted + archived.data.artifacts.crossings)).status, 404);
 });

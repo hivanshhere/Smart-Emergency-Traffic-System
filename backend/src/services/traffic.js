@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, open, readFile, readdir, rmdir, stat, unlink } from 'node:fs/promises';
-import { extname, join } from 'node:path';
-import { pipeline } from 'node:stream/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rmdir, stat, unlink } from 'node:fs/promises';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { finished, pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { beginRun, isRunId } from './runHistory.js';
+import { readVideoRecords } from './videoRecords.js';
 import { createVideoWorker } from './videoWorker.js';
 
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
@@ -88,9 +90,15 @@ async function hasVideoHeader(path, extension) {
   return ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'].includes(header.toString('ascii', 4, 8));
 }
 
-export function createTrafficService({ worker = createVideoWorker(), outputDir = jobsDir, validationDir = reportsDir } = {}) {
+function isInside(root, path) {
+  const child = relative(root, path);
+  return child.length > 0 && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
+}
+
+export function createTrafficService({ worker = createVideoWorker(), outputDir = jobsDir, validationDir = reportsDir, history } = {}) {
   const jobs = new Map();
   let busy = false;
+  let processing;
   let latest = { status: 'awaiting_data', source: null, observation: null };
   let readiness;
   let readyUntil = 0;
@@ -114,9 +122,11 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
     return checkInFlight;
   }
 
-  async function processJob(job, input, directory, line) {
+  async function processJob(job, input, directory, line, save) {
     let result;
     let failure;
+    let artifactMetadata;
+    let related;
     try {
       job.runDir = await worker.process(input, directory, line);
     } catch (error) {
@@ -124,8 +134,8 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
     }
     if (!failure) {
       try {
-        const { observation, frames_processed, frames_read, density_thresholds, metrics, tracking } =
-          JSON.parse(await readFile(join(job.runDir, 'run.json'), 'utf8'));
+        const metadata = JSON.parse(await readFile(join(job.runDir, 'run.json'), 'utf8'));
+        const { observation, frames_processed, frames_read, density_thresholds, metrics, tracking } = metadata;
         if (!observation || !Number.isInteger(frames_processed) || frames_processed <= 0 || (line && !tracking)) {
           throw new Error('Missing job results');
         }
@@ -151,12 +161,26 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
           ...(tracking && { tracking }),
           artifacts: links,
         };
+        artifactMetadata = Object.fromEntries(Object.entries(availableArtifacts).map(([key, [file, mediaType]], index) =>
+          [key, { file, mediaType, bytes: files[index].size }]));
+        if (save) {
+          const { peakDetections, ...records } = await readVideoRecords(job.runDir, result);
+          result.peakDetections = peakDetections;
+          related = records;
+        }
+        const { width, height, fps, output_fps, confidence_threshold, image_size, frame_interval } = metadata;
+        job.processingSettings = { width, height, fps, output_fps, confidence_threshold, image_size, frame_interval };
       } catch (error) {
         failure = error instanceof TrafficError ? error.message : 'The AI worker did not produce a readable result.';
       }
     }
     await unlink(input).catch(() => {});
-    busy = false;
+    if (save) {
+      job.persistence = await save(failure ? { status: 'failed', error: failure } : {
+        status: 'completed', data: result, artifactDir: relative(outputDir, job.runDir), artifactMetadata,
+        configuration: { ...job.configuration, ...job.processingSettings },
+      }, related);
+    }
     if (failure) {
       job.status = 'failed';
       job.error = failure;
@@ -170,7 +194,11 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
   async function submit(request) {
     const { source, extension, bytes } = validateUpload(request);
     const line = countingLine(request);
-    if (busy) throw new TrafficError(409, 'A video is already processing. Wait for it to finish and try again.');
+    if (busy) {
+      // Consume the size-checked body so the proxy can relay the response without a socket reset.
+      await finished(request.resume(), { cleanup: true });
+      throw new TrafficError(409, 'A video is already processing. Wait for it to finish and try again.');
+    }
     busy = true;
     let directory;
     let input;
@@ -190,9 +218,13 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
       if (!(await hasVideoHeader(input, extension))) {
         throw new TrafficError(415, 'The uploaded file does not match a supported video container.');
       }
-      const job = { id: randomUUID(), status: 'processing', source };
+      const configuration = { sourceBytes: bytes, model: 'YOLO26n', countingLine: line ?? null };
+      const job = { id: randomUUID(), status: 'processing', source, configuration };
+      const save = await beginRun(history, { id: job.id, kind: 'video', status: job.status, title: source,
+        startedAt: new Date(), configuration });
+      if (save) job.persistence = { status: 'pending' };
       jobs.set(job.id, job);
-      void processJob(job, input, directory, line);
+      processing = processJob(job, input, directory, line, save).finally(() => { busy = false; });
       return { id: job.id, status: job.status, source };
     } catch (error) {
       if (input) await unlink(input).catch(() => {});
@@ -202,14 +234,22 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
     }
   }
 
-  function findJob(id) {
-    const job = jobs.get(id);
-    if (!job) throw new TrafficError(404, 'Video job not found.');
-    return job;
+  async function findJob(id) {
+    const active = jobs.get(id);
+    if (active) return active;
+    if (history && isRunId(id)) {
+      const saved = await history.find(id);
+      if (saved?.kind === 'video') {
+        return { status: saved.status, source: saved.title, result: saved.data, archived: true,
+          error: saved.error, artifactDir: saved.artifactDir,
+          persistence: { status: saved.status === 'persistence_failed' ? 'failed' : 'saved' } };
+      }
+    }
+    throw new TrafficError(404, 'Video job not found.');
   }
 
-  function completedJob(id) {
-    const job = findJob(id);
+  async function completedJob(id) {
+    const job = await findJob(id);
     if (job.status !== 'completed') throw new TrafficError(409, job.error ?? 'The video is still processing.');
     return job;
   }
@@ -217,6 +257,7 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
   return {
     availability,
     submit,
+    shutdown: () => processing,
     latest: () => latest,
     async validation() {
       const entries = await readdir(validationDir, { withFileTypes: true }).catch((error) => {
@@ -233,19 +274,26 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
       const createdAt = `${year}-${month}-${day}T${hour}:${minute}:${second}Z`;
       return Number.isFinite(Date.parse(createdAt)) ? { ...report, created_at: createdAt } : report;
     },
-    status(id) {
-      const { status, source, error } = findJob(id);
-      return { id, status, source, error };
+    async status(id) {
+      const { status, source, error, persistence } = await findJob(id);
+      return { id, status, source, error, ...(persistence && { persistence }) };
     },
-    result: (id) => completedJob(id).result,
-    artifact(id, name) {
+    async result(id) { return (await completedJob(id)).result; },
+    async artifact(id, name) {
       const file = Object.hasOwn(artifacts, name) ? artifacts[name]
         : Object.hasOwn(trackingArtifacts, name) ? trackingArtifacts[name] : null;
       if (!file) throw new TrafficError(404, 'Output not found.');
-      const { runDir, result } = completedJob(id);
+      const { runDir, result, archived, artifactDir } = await completedJob(id);
       if (!Object.hasOwn(result.artifacts, name)) throw new TrafficError(404, 'Output not found.');
       const [filename, contentType] = file;
-      return { path: join(runDir, filename), filename, contentType };
+      if (!archived) return { path: join(runDir, filename), filename, contentType };
+      if (typeof artifactDir !== 'string' || isAbsolute(artifactDir)) throw new TrafficError(404, 'Output not found.');
+      const target = resolve(outputDir, artifactDir, filename);
+      if (!isInside(outputDir, target)) throw new TrafficError(404, 'Output not found.');
+      const [root, path] = await Promise.all([realpath(outputDir), realpath(target)])
+        .catch(() => { throw new TrafficError(404, 'Output not found.'); });
+      if (!isInside(root, path)) throw new TrafficError(404, 'Output not found.');
+      return { path, filename, contentType };
     },
   };
 }
