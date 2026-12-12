@@ -7,11 +7,12 @@ import { getAiHealth, getHealth } from '../services/trafficApi.js';
 import { useVideoAnalysis } from '../services/useVideoAnalysis.js';
 
 const Reports = lazy(() => import('./Reports.jsx'));
+const RunHistory = lazy(() => import('./RunHistory.jsx'));
 
 const navigation = [
   ['overview', 'Overview', '▦'], ['video', 'Video Analysis', '▷'],
   ['tracking', 'Vehicle Tracking', '⌖'], ['sumo', 'SUMO Simulation', '✛'],
-  ['reports', 'Model Evaluation & Reports', '▤'], ['project', 'Project Information', 'ⓘ'],
+  ['reports', 'Model Evaluation & Reports', '▤'], ['history', 'Run History', '≡'], ['project', 'Project Information', 'ⓘ'],
 ];
 const activeSimulation = new Set(['starting', 'running', 'stopping']);
 
@@ -91,7 +92,7 @@ function ProjectInformation() {
         <li>SUMO and TraCI</li>
       </ul></section>
     </div>
-    <section className="surface panel"><h2 className="panel-title">Planned work</h2><p className="support-text">Custom emergency vehicle recognition, multi-junction green corridors and database-backed run history.</p></section>
+    <section className="surface panel"><h2 className="panel-title">Planned work</h2><p className="support-text">Custom emergency vehicle recognition and multi-junction green corridors.</p></section>
   </div>;
 }
 
@@ -169,6 +170,7 @@ export default function Dashboard() {
           {page === 'tracking' && <VehicleAnalytics session={analysis.session} onAnalyse={() => navigate('video')} />}
           {page === 'sumo' && <SimulationDashboard onStatus={setSim} />}
           {openedReports && <div hidden={page !== 'reports'}><Suspense fallback={<p role="status">Loading reports…</p>}><Reports /></Suspense></div>}
+          {page === 'history' && <Suspense fallback={<p role="status">Loading run history…</p>}><RunHistory /></Suspense>}
           {page === 'project' && <ProjectInformation />}
         </main>
       </div>

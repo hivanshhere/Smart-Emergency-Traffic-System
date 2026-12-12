@@ -12,7 +12,7 @@ const modes = new Set(['fixed_time', 'emergency_priority']);
 const activeStates = new Set(['starting', 'running', 'stopping']);
 
 export function createSimulationService({
-  worker = createSimulationWorker(), startupMs = 30_000, heartbeatMs = 15_000, stopMs = 12_000,
+  worker = createSimulationWorker(), startupMs = 30_000, heartbeatMs = 15_000, stopMs = 12_000, history,
 } = {}) {
   let job;
   let starting = false;
@@ -65,9 +65,15 @@ export function createSimulationService({
       const child = worker.start(current);
       current.child = child;
       current.closed = new Promise((resolve) => {
-        child.once('close', (code) => {
+        child.once('close', async (code) => {
           clearTimeout(current.timer);
           if (code === 0 && !current.error && ['completed', 'stopped'].includes(current.result?.status)) {
+            if (history?.enabled) {
+              await history.record({
+                id: current.jobId, kind: 'simulation', status: current.result.status, title: current.mode,
+                finishedAt: new Date(), data: { result: current.result, snapshot: current.snapshot },
+              });
+            }
             current.status = current.result.status;
           } else {
             current.status = 'failed';

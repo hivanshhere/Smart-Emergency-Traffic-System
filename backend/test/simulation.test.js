@@ -34,7 +34,9 @@ async function waitFor(check) {
 
 test('simulation routes validate requests and expose live state and a graceful stop', async (t) => {
   const { worker, launched } = fixture();
-  const service = createSimulationService({ worker });
+  const saved = [];
+  const history = { enabled: true, async record(run) { saved.push(structuredClone(run)); } };
+  const service = createSimulationService({ worker, history });
   const server = createApp(undefined, service).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -71,6 +73,12 @@ test('simulation routes validate requests and expose live state and a graceful s
   });
   assert.equal((await (await post('/stop', { jobId })).json()).status, 'stopped');
   assert.equal((await get('/results')).result.vehicles_arrived, 0);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].id, jobId);
+  assert.equal(saved[0].kind, 'simulation');
+  assert.equal(saved[0].status, 'stopped');
+  assert.equal(saved[0].data.snapshot.time_s, 12);
+  assert.equal(saved[0].data.result.vehicles_arrived, 0);
 });
 
 test('startup watchdog requests a stop and keeps ownership until the worker exits', async () => {

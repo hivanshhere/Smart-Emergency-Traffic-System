@@ -34,7 +34,7 @@ The evaluation plan distinguishes three modes. Recorded video measures detection
 | --- | --- | --- |
 | Frontend | React.js, Vite, JavaScript, Tailwind CSS | Local upload, job status, counts and annotated preview |
 | Backend | Node.js, Express.js | Local REST API, upload validation and Python job lifecycle |
-| Database | MongoDB Atlas, Mongoose | Future run history, traffic summaries, emergency events and decisions |
+| Database | MongoDB Atlas or MongoDB Community, official Node.js driver | Optional saved video summaries and SUMO run history |
 | AI | Python, Ultralytics YOLO26n, OpenCV, PyTorch | Offline video decoding, detection and frame metrics |
 | Simulation | SUMO, TraCI | Road network, traffic movement, signal control and evaluation |
 | Development | Git, GitHub, VS Code | Future version control, collaboration, editing |
@@ -154,7 +154,20 @@ The backend uses the root `.venv` when present. For a different Python executabl
 | `GET /api/traffic/latest` | Most recent successful result since the API started, or `awaiting_data` |
 | `GET /api/traffic/validation` | Most recent local ground-truth comparison report, or `awaiting_data` |
 
-The loopback API runs one job at a time with a 30-minute worker timeout. It removes the temporary input when the job ends. Exports remain under `ai-engine/outputs/jobs/` and job URLs are valid until the backend restarts.
+The loopback API runs one video job at a time with a 30-minute worker timeout. It removes the temporary input when the job ends. Exports remain under `ai-engine/outputs/jobs/`. With MongoDB configured, saved video job URLs can be opened after a backend restart while their local files remain available.
+
+### MongoDB run history
+
+In Atlas, create or choose a database user with read/write access to `smart_traffic`. Add the backend machine's IP address to the Atlas access list. Use the Drivers connection string in the local, Git-ignored `backend/.env`. Keep the password in that file and URL-encode reserved characters in the username or password when needed.
+
+```dotenv
+MONGODB_URI="mongodb+srv://<database-user>:<password>@<cluster-host>/?retryWrites=true&w=majority"
+MONGODB_DB=smart_traffic
+```
+
+Restart the backend and open **Run History**. It displays the MongoDB connection state and up to 50 recent saved runs. The first saved run can create the `runs` collection in the selected database. Completed video jobs and completed or stopped SUMO runs are saved. Video files and CSVs stay on disk. Existing runs and runs finished while MongoDB is unavailable stay in their existing local output folders. They are not automatically imported.
+
+The local APIs are `GET /api/history/health`, `GET /api/history/runs`, and `GET /api/history/runs/:id`. The live Video Analysis and SUMO pages continue to work when history is unavailable. [Atlas connection setup](https://www.mongodb.com/docs/atlas/driver-connection/)
 
 ### SUMO Simulation dashboard
 

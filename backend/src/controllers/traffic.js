@@ -14,14 +14,14 @@ export function createTrafficController(traffic) {
       const job = await traffic.submit(request);
       response.location(`/api/traffic/jobs/${job.id}`).status(202).json(job);
     },
-    status(request, response) {
-      response.json(traffic.status(request.params.id));
+    async status(request, response) {
+      response.json(await traffic.status(request.params.id));
     },
-    result(request, response) {
-      response.json(traffic.result(request.params.id));
+    async result(request, response) {
+      response.json(await traffic.result(request.params.id));
     },
-    artifact(request, response, next) {
-      const { path, filename, contentType } = traffic.artifact(request.params.id, request.params.name);
+    async artifact(request, response, next) {
+      const { path, filename, contentType } = await traffic.artifact(request.params.id, request.params.name);
       if (request.params.name !== 'preview') response.attachment(filename);
       response.type(contentType).sendFile(path, (error) => {
         if (!error) return;
