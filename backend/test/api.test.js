@@ -37,6 +37,7 @@ test('MongoDB history shows disabled without blocking the API', async (context) 
   const baseUrl = await startServer(context, createApp(undefined, undefined, history));
   assert.deepEqual(await fetch(baseUrl + '/api/history/health').then((reply) => reply.json()), { status: 'disabled' });
   assert.equal((await fetch(baseUrl + '/api/history/runs')).status, 503);
+  assert.equal((await fetch(baseUrl + '/api/history/runs/00000000-0000-0000-0000-000000000000?kind=video', { method: 'DELETE' })).status, 503);
   assert.equal((await fetch(baseUrl + '/api/health')).status, 200);
 });
 
@@ -83,6 +84,7 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
       await mkdir(runDir);
       await writeFile(join(runDir, 'preview.jpg'), 'test preview');
       await writeFile(join(runDir, 'annotated.mp4'), 'test video');
+      if (line) await writeFile(join(runDir, 'annotated.webm'), Buffer.from('1a45dfa30000000000000000', 'hex'));
       await writeFile(join(runDir, 'frames.csv'), 'test frames');
       const columns = 'frame_index,timestamp_sec,class,confidence,x1,y1,x2,y2';
       await writeFile(join(runDir, 'detections.csv'), `${columns}\n0,0,car,0.8,1,2,3,4\n`);
@@ -181,6 +183,11 @@ test('video jobs validate uploads and expose the observation and fixed artifacts
   assert.equal(crossings.status, 200);
   const crossingContent = 'track_id,vehicle_class,direction,frame_index,timestamp_sec\n1,car,left,0,0\n';
   assert.equal(await crossings.text(), crossingContent);
+  const playback = await fetch(`${baseUrl}${trackedResult.artifacts.playback}`, { headers: { Range: 'bytes=0-3' } });
+  assert.equal(playback.status, 206);
+  assert.match(playback.headers.get('Content-Type'), /^video\/webm/);
+  assert.equal(playback.headers.get('Content-Disposition'), null);
+  assert.equal(Buffer.from(await playback.arrayBuffer()).toString('hex'), '1a45dfa3');
   assert.equal(relations.get(trackedResult.jobId).tracks[0].trackId, 1);
   assert.equal(relations.get(trackedResult.jobId).crossings[0].direction, 'left');
 

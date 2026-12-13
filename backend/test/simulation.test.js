@@ -114,9 +114,13 @@ test('exit without a terminal report fails and a subsequent run clears old state
   assert.notEqual(second.jobId, first.jobId);
   assert.equal(service.state().snapshot, null);
   const { send, child } = launched[1];
+  assert.equal(service.status().guiStatus, 'opening');
+  send('gui', { view_id: 'View #0' });
+  await waitFor(() => service.status().guiStatus === 'connected');
   send('result', { status: 'completed', simulation_time_s: 768 });
   child.emit('close', 0);
   assert.equal(service.results().status, 'completed');
+  assert.equal(service.status().guiStatus, 'closed');
 });
 
 test('an unavailable database rejects new simulations before launching SUMO', async () => {

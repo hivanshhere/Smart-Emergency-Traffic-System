@@ -22,8 +22,8 @@ function TrackingDetails({ tracking, artifacts, vehicleClasses }) {
       <div className="mt-4 grid gap-4 sm:grid-cols-3">
         <MetricCard label="Tracked in last frame" value={lastFrame.tracked_count}
           description={`Frame ${lastFrame.frame_index + 1} · ${lastFrame.timestamp_sec.toFixed(2)} s`} />
-        <MetricCard label="Unique tracked vehicles" value={tracking.unique_count}
-          description="Distinct ByteTrack IDs across the clip" />
+        <MetricCard label="Unique ByteTrack IDs" value={tracking.unique_count}
+          description="Tracker identifiers across the clip. Physical vehicle count is unverified." />
         <MetricCard label="Counting-line crossings" value={tracking.crossing_count}
           description={`${tracking.unique_crossing_count} distinct IDs · ${directions}`} />
       </div>
@@ -77,8 +77,8 @@ function TrackingDetails({ tracking, artifacts, vehicleClasses }) {
         </div>
       ) : <p className="mt-2 text-sm text-slate-600">No crossings recorded for this line.</p>}
       <div className="mt-4 flex flex-wrap gap-4 text-sm font-semibold text-emerald-800">
-        <a className="underline" href={artifacts.tracks}>Tracks CSV</a>
-        <a className="underline" href={artifacts.crossings}>All crossings CSV</a>
+        {artifacts.tracks && <a className="underline" href={artifacts.tracks}>Tracks CSV</a>}
+        {artifacts.crossings && <a className="underline" href={artifacts.crossings}>All crossings CSV</a>}
       </div>
     </>
   );

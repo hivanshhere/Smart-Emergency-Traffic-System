@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SimulationState } from '../components/SimulationState.jsx';
 import { ProcessingMetrics, vehicleClasses } from '../components/TrafficAnalytics.jsx';
 import TrackingResults from '../components/TrackingResults.jsx';
@@ -21,6 +21,7 @@ const statuses = { starting: 'Starting', processing: 'Processing', running: 'Run
   completed: 'Completed', stopped: 'Stopped', failed: 'Failed', interrupted: 'Interrupted',
   persistence_failed: 'Result not saved' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const deletableStatuses = new Set(['completed', 'stopped', 'failed', 'persistence_failed']);
 
 function runTitle(run) {
   return run.kind === 'simulation' ? (modes[run.title] ?? run.title) : run.title;
@@ -78,6 +79,15 @@ export default function RunHistory() {
   const [detail, setDetail] = useState(null);
   const [kind, setKind] = useState('');
   const [status, setStatus] = useState('');
+  const [target, setTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [notice, setNotice] = useState(null);
+  const dialog = useRef(null);
+  const deleteRequest = useRef(null);
+
+  useEffect(() => {
+    if (target) dialog.current?.showModal();
+  }, [target]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,6 +125,29 @@ export default function RunHistory() {
     setSelected(null);
     setDetail(null);
   }
+  async function removeRun() {
+    if (!target || deleteRequest.current) return;
+    const controller = new AbortController();
+    const { id, kind: runKind } = target;
+    deleteRequest.current = controller;
+    setDeleting(true);
+    setNotice(null);
+    try {
+      const result = await requestJson(`/api/history/runs/${encodeURIComponent(id)}?kind=${encodeURIComponent(runKind)}`,
+        controller.signal, { method: 'DELETE' }, 18_000);
+      if (!result.deleted || result.id !== id || result.kind !== runKind) throw new Error('Deletion was not confirmed.');
+      setListing((current) => ({ ...current, runs: current.runs.filter((run) => run.id !== id) }));
+      setSelected((current) => current === id ? null : current);
+      setNotice({ message: `Deleted ${runTitle(target)} from MongoDB history.` });
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      setNotice({ error: true, message: error.name === 'TimeoutError' ? 'Deletion could not be confirmed. Refresh history to check the record.' : error.message });
+    } finally {
+      setDeleting(false);
+      deleteRequest.current = null;
+      setTarget(null);
+    }
+  }
   return (
     <div className="page-stack">
       <div className="page-heading">
@@ -124,6 +157,7 @@ export default function RunHistory() {
           setRefresh((value) => value + 1);
         }}>Refresh history</button>
       </div>
+      {notice && <p className={notice.error ? 'inline-error' : 'support-text'} role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
       <section className="surface panel" aria-label="Saved runs">
         <div className="simulation-form">
           <label>Run type<select value={kind} onChange={(event) => { resetSelection(); setKind(event.target.value); }}>
@@ -138,7 +172,7 @@ export default function RunHistory() {
           : listing.status !== 'ready' ? <p role="status">{reasonMessages[listing.reason] ?? storageMessages[listing.status]}</p>
             : listing.runs.length ? <div className="overflow-x-auto"><table className="data-table">
               <caption>Latest MongoDB runs</caption>
-              <thead><tr><th scope="col">Run</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Date</th><th scope="col">Summary</th></tr></thead>
+              <thead><tr><th scope="col">Run</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Date</th><th scope="col">Summary</th><th scope="col">Action</th></tr></thead>
               <tbody>{listing.runs.map((run) => <tr key={run.id}>
                 <th scope="row"><button className="control secondary" type="button" aria-pressed={run.id === selected}
                   onClick={() => setSelected(run.id)}>{runTitle(run)}</button></th>
@@ -147,12 +181,28 @@ export default function RunHistory() {
                 <td>{run.finishedAt || run.startedAt ? dateFormat.format(new Date(run.finishedAt ?? run.startedAt)) : '—'}</td>
                 <td>{run.summary?.framesProcessed != null ? `${run.summary.framesProcessed} frames`
                   : run.summary?.vehiclesArrived != null ? `${run.summary.vehiclesArrived} arrived` : '—'}</td>
+                <td><button type="button" className="control secondary danger-text" disabled={deleting || !deletableStatuses.has(run.status)}
+                  title={deletableStatuses.has(run.status) ? undefined : 'Available for finished runs'}
+                  aria-label={`Delete ${runTitle(run)} (${run.id})`} onClick={() => setTarget(run)}>Delete</button></td>
               </tr>)}</tbody>
             </table></div> : <p role="status">{kind || status ? 'No runs match these filters.' : 'MongoDB connected. No runs have been saved yet.'}</p>}
       </section>
       {selected && (opened?.run ? <SavedRun run={opened.run} />
         : opened?.error ? <p className="inline-error" role="alert">{opened.error}</p>
           : <p role="status">Loading saved run…</p>)}
+      {target && <dialog ref={dialog} className="surface panel history-dialog" aria-labelledby="delete-run-title"
+        onCancel={(event) => { event.preventDefault(); if (!deleting) setTarget(null); }}>
+        <h2 id="delete-run-title" className="panel-title">Delete this run?</h2>
+        <p className="mt-2">{runTitle(target)} · {target.kind === 'video' ? 'Recorded video' : 'SUMO'}</p>
+        <p className="support-text">{target.id}</p>
+        <p className="mt-2">The record and its linked tracks and events will be permanently removed from MongoDB. Generated files stay on disk.</p>
+        <div className="artifact-links">
+          <button type="button" className="control secondary" autoFocus disabled={deleting} onClick={() => setTarget(null)}>Cancel</button>
+          <button type="button" className="control secondary danger-text" disabled={deleting} onClick={() => void removeRun()}>
+            {deleting ? 'Deleting…' : 'Delete run'}
+          </button>
+        </div>
+      </dialog>}
     </div>
   );
 }

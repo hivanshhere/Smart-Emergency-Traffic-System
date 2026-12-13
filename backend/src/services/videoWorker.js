@@ -47,7 +47,7 @@ export function createVideoWorker(python = process.env.AI_PYTHON || (existsSync(
     async process(video, outputDir, line) {
       const trackingArgs = line ? ['--track', '--line-orientation', line.orientation, '--line-position', String(line.position)] : [];
       const report = await invoke(
-        ['--input', video, '--output-dir', outputDir, ...trackingArgs],
+        ['--input', video, '--output-dir', outputDir, '--browser-preview', ...trackingArgs],
         30 * 60_000,
         'Video processing failed. Check the video codec and AI setup.',
       );

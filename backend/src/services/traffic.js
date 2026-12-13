@@ -28,6 +28,7 @@ const trackingArtifacts = {
   tracks: ['tracks.csv', 'text/csv'],
   crossings: ['crossings.csv', 'text/csv'],
 };
+const playbackArtifact = ['annotated.webm', 'video/webm'];
 
 export class TrafficError extends Error {
   constructor(status, message) {
@@ -139,11 +140,17 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
         if (!observation || !Number.isInteger(frames_processed) || frames_processed <= 0 || (line && !tracking)) {
           throw new Error('Missing job results');
         }
-        const availableArtifacts = tracking ? { ...artifacts, ...trackingArtifacts } : artifacts;
+        const availableArtifacts = { ...artifacts, ...(tracking && trackingArtifacts) };
         const files = await Promise.all(Object.values(availableArtifacts).map(([filename]) =>
           stat(join(job.runDir, filename)).catch(() => null)));
         if (files.some((file) => !file?.isFile() || file.size === 0)) {
           throw new TrafficError(500, 'The AI worker produced incomplete outputs.');
+        }
+        const playbackPath = join(job.runDir, playbackArtifact[0]);
+        const playback = await stat(playbackPath).catch(() => null);
+        if (playback?.isFile() && playback.size && await hasVideoHeader(playbackPath, '.webm')) {
+          availableArtifacts.playback = playbackArtifact;
+          files.push(playback);
         }
         const links = Object.fromEntries(Object.keys(availableArtifacts).map((name) => [
           name, `/api/traffic/jobs/${job.id}/artifacts/${name}`,
@@ -156,6 +163,7 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
           observation,
           framesProcessed: frames_processed,
           framesRead: frames_read,
+          ...(metadata.width && { video: { width: metadata.width, height: metadata.height, fps: metadata.fps } }),
           densityThresholds: density_thresholds,
           ...(metrics && { metrics }),
           ...(tracking && { tracking }),
@@ -280,7 +288,7 @@ export function createTrafficService({ worker = createVideoWorker(), outputDir =
     },
     async result(id) { return (await completedJob(id)).result; },
     async artifact(id, name) {
-      const file = Object.hasOwn(artifacts, name) ? artifacts[name]
+      const file = name === 'playback' ? playbackArtifact : Object.hasOwn(artifacts, name) ? artifacts[name]
         : Object.hasOwn(trackingArtifacts, name) ? trackingArtifacts[name] : null;
       if (!file) throw new TrafficError(404, 'Output not found.');
       const { runDir, result, archived, artifactDir } = await completedJob(id);

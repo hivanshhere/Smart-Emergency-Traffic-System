@@ -22,7 +22,7 @@ export function createTrafficController(traffic) {
     },
     async artifact(request, response, next) {
       const { path, filename, contentType } = await traffic.artifact(request.params.id, request.params.name);
-      if (request.params.name !== 'preview') response.attachment(filename);
+      if (!['preview', 'playback'].includes(request.params.name)) response.attachment(filename);
       response.type(contentType).sendFile(path, (error) => {
         if (!error) return;
         if (!response.headersSent) response.removeHeader('Content-Disposition');

@@ -38,7 +38,11 @@ export function createSimulationWorker(python = process.env.SIMULATION_PYTHON ||
     const child = spawn(python, ['-B', '-u', entry, ...args], {
       cwd: project, shell: false, windowsHide: !gui, stdio: ['pipe', 'pipe', 'pipe'],
     });
-    child.stderr.resume();
+    let diagnostics = '';
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { diagnostics = (diagnostics + chunk).slice(-8000); });
+    child.once('close', (code) => {
+      if (code !== 0 && diagnostics.trim()) console.warn(`SUMO worker exited (${code}).\n${diagnostics.trim()}`);
+    });
     child.stdin.on('error', () => {});
     return child;
   }
@@ -57,6 +61,13 @@ export function createSimulationWorker(python = process.env.SIMULATION_PYTHON ||
     },
     start({ jobId, mode, seed, gui }) {
       return launch(['--job-id', jobId, '--mode', mode, '--seed', String(seed), ...(gui ? ['--gui'] : [])], gui);
+    },
+    terminate(child) {
+      if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+      if (process.platform !== 'win32') { child.kill(); return; }
+      const taskkill = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+      const cleanup = spawn(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      cleanup.once('error', () => console.warn('Could not terminate the unresponsive SUMO process tree.'));
     },
   };
 }

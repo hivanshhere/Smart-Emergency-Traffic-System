@@ -3,7 +3,7 @@ import csv
 import json
 import sys
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from statistics import mean
@@ -11,7 +11,7 @@ from tempfile import mkdtemp
 from xml.etree import ElementTree as ET
 
 from emergency_priority import AMBULANCE, JUNCTION, NETWORK, EmergencyPriority, SignalPlan, observe_ambulance
-from sumo_runtime import sumo_binary
+from sumo_runtime import live_sumo, sumo_binary
 
 
 SIMULATION = Path(__file__).resolve().parents[1]
@@ -167,9 +167,19 @@ def simulate(connection, folder, max_time_s, priority_settings=None, approach_di
     }
 
 
-def run_scenario(args, output=SIMULATION / "results", priority_settings=None, approach_distance_m=100.0, live=None):
+@contextmanager
+def baseline_connection(command):
     from traci import getConnection, start
 
+    start(command, label="baseline", doSwitch=False)
+    connection = getConnection("baseline")
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def run_scenario(args, output=SIMULATION / "results", priority_settings=None, approach_distance_m=100.0, live=None):
     binary = sumo_binary("sumo-gui" if args.gui else "sumo")
     output.mkdir(parents=True, exist_ok=True)
     folder = Path(mkdtemp(prefix="priority-" if priority_settings else "baseline-", dir=output))
@@ -181,18 +191,21 @@ def run_scenario(args, output=SIMULATION / "results", priority_settings=None, ap
     ]
     if args.gui:
         command.extend(("--start", "--quit-on-end", "--delay", str(args.gui_delay_ms)))
-    options = {"stdout": sys.stderr, "numRetries": 4} if live else {}
-    version = start(command, label="baseline", doSwitch=False, **options)
-    connection = getConnection("baseline")
-    try:
+    launch = live_sumo(command, CONFIG.parent, args.gui) if live else baseline_connection(command)
+    with launch as connection:
+        version = connection.getVersion()
         gui_views = connection.gui.getIDList() if args.gui else ()
         if args.gui and not gui_views:
             raise ValueError("SUMO-GUI connected but did not open a view.")
         if live:
+            if args.gui:
+                junction = ET.parse(NETWORK).getroot().find(f"./junction[@id='{JUNCTION}']")
+                view = gui_views[0]
+                connection.gui.setOffset(view, float(junction.get("x")), float(junction.get("y")))
+                connection.gui.setZoom(view, 220)
+                live.gui_connected(view)
             live.listen()
         observations = simulate(connection, folder, args.max_time, priority_settings, approach_distance_m, live)
-    finally:
-        connection.close()
 
     inserted = observations.pop("inserted")
     arrived = observations.pop("arrived")

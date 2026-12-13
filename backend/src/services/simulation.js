@@ -22,9 +22,9 @@ export function createSimulationService({
 
   function status() {
     if (!job) return { jobId: null, status: 'idle', time_s: null };
-    const { jobId, mode, seed, gui, startedAt, error, updatedAt, status: state, snapshot, persistence } = job;
+    const { jobId, mode, seed, gui, guiStatus, guiView, startedAt, error, updatedAt, status: state, snapshot, persistence } = job;
     return { jobId, mode, seed, gui, startedAt, error, updatedAt, status: state, time_s: snapshot?.time_s ?? null,
-      ...(persistence && { persistence }) };
+      ...(gui && { guiStatus, guiView }), ...(persistence && { persistence }) };
   }
 
   async function health() {
@@ -38,6 +38,13 @@ export function createSimulationService({
     if (current.status === 'stopping') return;
     current.status = 'stopping';
     current.child.stdin.end('{"command":"stop"}\n');
+    if (!current.exited && worker.terminate) {
+      current.stopTimer = setTimeout(() => {
+        current.error ??= 'SUMO did not stop in time. Its worker process was terminated.';
+        worker.terminate(current.child);
+      }, stopMs + 2000);
+      current.stopTimer.unref();
+    }
   }
 
   function watchdog(current, ms, message) {
@@ -62,7 +69,7 @@ export function createSimulationService({
       }
       const current = {
         ...body, jobId: randomUUID(), startedAt: new Date().toISOString(), status: 'starting',
-        snapshot: null, result: null, error: null, updatedAt: null,
+        snapshot: null, result: null, error: null, updatedAt: null, guiStatus: body.gui ? 'opening' : null,
       };
       const save = await beginRun(history, { id: current.jobId, kind: 'simulation', status: 'starting',
         title: current.mode, startedAt: new Date(current.startedAt), configuration: body },
@@ -82,8 +89,11 @@ export function createSimulationService({
       current.closed = new Promise((resolve) => {
         child.once('close', async (code) => {
           clearTimeout(current.timer);
+          clearTimeout(current.stopTimer);
+          current.exited = true;
           const success = code === 0 && !current.error && ['completed', 'stopped'].includes(current.result?.status);
           const status = success ? current.result.status : 'failed';
+          if (current.gui) current.guiStatus = success ? 'closed' : 'failed';
           if (!success) {
             current.error ??= 'The simulation worker exited before reporting a successful finish.';
           }
@@ -107,7 +117,10 @@ export function createSimulationService({
       child.once('error', () => { current.error ??= 'The simulation worker could not start.'; });
       readMessages(child.stdout, ({ type, data }) => {
         if (data?.job_id !== current.jobId) return;
-        if (type === 'state' && data.mode === current.mode && data.seed === current.seed
+        if (type === 'gui' && current.gui && typeof data.view_id === 'string' && data.view_id) {
+          current.guiStatus = 'connected';
+          current.guiView = data.view_id;
+        } else if (type === 'state' && data.mode === current.mode && data.seed === current.seed
           && Number.isFinite(data.time_s) && data.time_s >= (current.snapshot?.time_s ?? 0)
           && typeof data.ambulance?.junction_status === 'string'
           && typeof data.signal?.phase_name === 'string' && data.signal.approaches && data.priority
@@ -123,7 +136,8 @@ export function createSimulationService({
           current.result = data;
           if (current.child.stdin.writable) current.child.stdin.end();
         } else if (type === 'failure') {
-          current.error ??= 'The local simulation could not complete.';
+          current.error ??= typeof data.message === 'string' && data.message ? data.message.slice(0, 420)
+            : 'The local simulation could not complete.';
         }
       });
       job = current;

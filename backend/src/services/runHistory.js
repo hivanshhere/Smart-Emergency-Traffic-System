@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const unavailable = 'MongoDB run storage is unavailable.';
 const pending = ['processing', 'starting', 'running', 'stopping'];
+const deletable = ['completed', 'stopped', 'failed', 'persistence_failed'];
 const leaseMs = 120_000;
 const configFields = { projection: { _id: 1, kind: 1, status: 1, schemaVersion: 1 } };
 
@@ -186,6 +187,16 @@ export function createRunHistory({
       }
       return run;
     }),
+    remove: (id, kind) => operation((db) => client.withSession((session) => session.withTransaction(async () => {
+      const runs = db.collection('runs');
+      const run = await runs.findOne({ _id: id, kind }, { ...configFields, session });
+      if (!run) throw new HistoryError(404, 'Saved run of this type was not found.');
+      if (!deletable.includes(run.status)) throw new HistoryError(409, 'Only finished run records can be deleted.');
+      const removed = await runs.deleteOne({ _id: id, kind, status: run.status }, { session });
+      if (removed.deletedCount !== 1) throw new HistoryError(409, 'The run changed. Refresh history and try again.');
+      await db.collection('vehicle_tracks').deleteMany({ runId: id }, { session });
+      await db.collection('run_events').deleteMany({ runId: id }, { session });
+    }, { writeConcern: { w: 'majority' }, timeoutMS: 12_000 }))),
     close: () => client?.close(),
   };
 }

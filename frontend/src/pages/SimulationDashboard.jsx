@@ -8,6 +8,8 @@ const modes = { fixed_time: 'Fixed-Time Baseline', emergency_priority: 'Emergenc
 const phases = { idle: 'Idle', starting: 'Starting', running: 'Running', stopping: 'Stopping',
   completed: 'Completed', stopped: 'Stopped', failed: 'Failed' };
 const activePhases = new Set(['starting', 'running', 'stopping']);
+const guiLabels = { opening: 'Opening native SUMO-GUI', connected: 'Native view connected',
+  closed: 'Native view closed', failed: 'Native view failed or disconnected' };
 export default function SimulationDashboard({ onStatus }) {
   const [health, setHealth] = useState(null);
   const [session, setSession] = useState({ status: 'idle' });
@@ -149,9 +151,11 @@ export default function SimulationDashboard({ onStatus }) {
         <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-700" role="status">
           <span>{health === null ? 'Checking SUMO…' : health.ready ? 'SUMO ready' : 'SUMO unavailable'}</span>
           {session.mode && <span>{modes[session.mode]} · Seed {session.seed} · {session.gui ? 'SUMO-GUI' : 'Headless'}</span>}
+          {session.guiStatus && <span>{guiLabels[session.guiStatus]}{session.guiStatus === 'connected' && session.guiView ? ` · ${session.guiView}` : ''}</span>}
           {session.time_s != null && <span>Simulation time {session.time_s} s</span>}
           {stale && active && <span className="font-semibold text-amber-800">Live update stale · retrying</span>}
         </div>
+        {(settings.gui || session.gui) && <p className="support-text mt-2">SUMO-GUI opens a separate Windows window on the computer running the backend.</p>}
         {(error || session.error) && <p className="inline-error mt-3" role="alert">{error || session.error}</p>}
         {session.persistence?.status === 'failed' && <p className="inline-error mt-3" role="alert">{session.persistence.error}</p>}
         {session.persistence?.status === 'saved' && <p className="support-text mt-3">Run record saved to MongoDB.</p>}

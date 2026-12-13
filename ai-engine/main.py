@@ -25,6 +25,7 @@ def main() -> int:
     parser.add_argument("--medium-max", type=int, default=15, help="Inclusive medium-density count cutoff (default: 15)")
     parser.add_argument("--frame-interval", type=int, default=1, help="Process every Nth source frame (default: 1)")
     parser.add_argument("--track", action="store_true", help="Enable ByteTrack and directional line counting")
+    parser.add_argument("--browser-preview", action="store_true", help="Also write a WebM for dashboard playback")
     parser.add_argument("--line-orientation", choices=("horizontal", "vertical"), default="horizontal")
     parser.add_argument("--line-position", type=float, default=0.5,
                         help="Line coordinate as a fraction of frame height or width (default: 0.5)")
@@ -66,7 +67,8 @@ def main() -> int:
                   else f"YOLO26n loaded successfully. {message}")
             return 0
         run_dir = process_video(
-            args.input, args.weights, args.confidence, args.imgsz, args.output_dir, thresholds, args.frame_interval, line
+            args.input, args.weights, args.confidence, args.imgsz, args.output_dir, thresholds, args.frame_interval, line,
+            browser_preview=args.browser_preview,
         )
     except ModuleNotFoundError as error:
         public_error = f"Missing Python dependency ({error.name}). See README.md for setup."

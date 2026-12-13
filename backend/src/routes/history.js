@@ -29,5 +29,13 @@ export function createHistoryRouter(history) {
     if (!run) throw new HistoryError(404, 'Saved run not found.');
     response.json({ ...publicRun(run), data: run.data });
   });
+  router.delete('/runs/:id', async (request, response) => {
+    const { id } = request.params;
+    const { kind } = request.query;
+    if (!isRunId(id)) throw new HistoryError(400, 'Use a valid run ID.');
+    if (!kinds.includes(kind)) throw new HistoryError(400, 'Specify the run type as video or simulation.');
+    await history.remove(id, kind);
+    response.json({ id, kind, deleted: true });
+  });
   return router;
 }

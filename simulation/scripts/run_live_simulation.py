@@ -69,6 +69,9 @@ class LiveReporter:
         fd = sys.stdin.fileno()
         Thread(target=control_input, args=(lambda size: os.read(fd, size), self.stop), daemon=True).start()
 
+    def gui_connected(self, view):
+        self.emit("gui", {"job_id": self.args.job_id, "view_id": view})
+
     def event(self, time_s, event, **details):
         self.events.append({"time_s": time_s, "event": event, **details})
 
@@ -207,7 +210,9 @@ def main():
         return 0 if report["status"] in ("completed", "stopped") else 1
     except Exception as error:
         print(f"SUMO live worker: {error}", file=sys.stderr)
-        emit("failure", {"job_id": args.job_id, "message": "The local simulation could not complete."})
+        mode = "SUMO-GUI" if args.gui else "Headless SUMO"
+        details = " ".join(str(error).split())[:350] or type(error).__name__
+        emit("failure", {"job_id": args.job_id, "message": f"{mode}: {details}"})
         return 1
 
 

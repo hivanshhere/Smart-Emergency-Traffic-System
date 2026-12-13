@@ -103,6 +103,7 @@ def process_video(
     thresholds: DensityThresholds,
     frame_interval: int = 1,
     counting_line: CountingLine | None = None,
+    browser_preview: bool = False,
 ) -> Path:
     if frame_interval < 1:
         raise ValueError("Frame interval must be a positive integer.")
@@ -140,6 +141,15 @@ def process_video(
             if not writer.isOpened():
                 raise ValueError(f"Unable to create MP4 video in {run_dir}; check codec and write access.")
             with ExitStack() as stack:
+                browser = None
+                if browser_preview:
+                    scale = min(1, 1280 / max(width, height))
+                    browser_size = tuple(max(2, int(length * scale) // 2 * 2) for length in (width, height))
+                    preview_writer = cv2.VideoWriter(str(run_dir / "annotated.webm"),
+                                                     cv2.VideoWriter_fourcc(*"VP80"), output_fps, browser_size)
+                    stack.callback(preview_writer.release)
+                    if preview_writer.isOpened():
+                        browser = preview_writer
                 frames = csv.writer(stack.enter_context((run_dir / "frames.csv").open("x", encoding="utf-8", newline="")))
                 detections = csv.writer(stack.enter_context((run_dir / "detections.csv").open(
                     "x", encoding="utf-8", newline=""
@@ -207,6 +217,8 @@ def process_video(
                         if pad_width or pad_height:
                             frame = cv2.copyMakeBorder(frame, 0, pad_height, 0, pad_width, cv2.BORDER_REPLICATE)
                         writer.write(frame)
+                        if browser is not None:
+                            browser.write(cv2.resize(frame, browser_size, interpolation=cv2.INTER_AREA))
                         frames.writerow((frame_index, f"{timestamp_sec:.6f}", visible_count, *counts.values(), density))
                         detections.writerows(detection_row(frame_index, timestamp_sec, result) for result in results)
                         frames_processed += 1
